@@ -1,0 +1,84 @@
+<script lang="ts">
+  import { onMount, type Component } from 'svelte';
+  import Intro from './components/Intro.svelte';
+  import StarModal from './components/StarModal.svelte';
+  import { createSky, type Sky } from './lib/sky';
+  import { getOpened, listStars, saveOpened } from './lib/stars';
+  import { watchSecret } from './lib/secret';
+  import type { Star } from './lib/types';
+
+  let canvas: HTMLCanvasElement;
+  let sky: Sky | undefined;
+  let entered = $state(false);
+  let stars: Star[] = $state([]);
+  let current: Star | undefined = $state();
+  let AdminComp: Component<{ onclose: () => void; onchange: () => void }> | undefined =
+    $state();
+  let adminOpen = $state(false);
+
+  async function refresh() {
+    try {
+      stars = await listStars();
+    } catch (e) {
+      console.error(e);
+      return;
+    }
+    const opened = getOpened();
+    sky?.setMessageStars(stars.map((s) => ({ id: s.id, opened: opened.has(s.id) })));
+  }
+
+  function enter() {
+    entered = true;
+    sky?.resume();
+  }
+
+  function openStar(id: string) {
+    current = stars.find((s) => s.id === id);
+    if (current) sky?.pause();
+  }
+
+  function closeStar() {
+    if (current) {
+      saveOpened(current.id);
+      sky?.markOpened(current.id);
+    }
+    current = undefined;
+    if (!adminOpen) sky?.resume();
+  }
+
+  async function openAdmin() {
+    if (adminOpen) return;
+    AdminComp ??= (await import('./admin/Admin.svelte')).default;
+    adminOpen = true;
+    sky?.pause();
+  }
+
+  function closeAdmin() {
+    adminOpen = false;
+    if (entered && !current) sky?.resume();
+  }
+
+  onMount(() => {
+    sky = createSky(canvas, { onStarClick: openStar });
+    refresh();
+    const stopSecret = watchSecret(openAdmin);
+    return () => {
+      stopSecret();
+      sky?.destroy();
+    };
+  });
+</script>
+
+<canvas bind:this={canvas} aria-label="Ciel étoilé"></canvas>
+
+{#if !entered}
+  <Intro onenter={enter} />
+{/if}
+
+{#if current}
+  <StarModal star={current} onclose={closeStar} />
+{/if}
+
+{#if adminOpen && AdminComp}
+  <AdminComp onclose={closeAdmin} onchange={refresh} />
+{/if}
