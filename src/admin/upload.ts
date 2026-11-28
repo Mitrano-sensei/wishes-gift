@@ -1,7 +1,6 @@
 import {
   Bytes,
   collection,
-  deleteDoc,
   doc,
   getDocs,
   serverTimestamp,
@@ -9,31 +8,33 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
+import { splitChunks } from '../lib/chunks';
 import { db } from '../lib/firebase';
 import type { Star } from '../lib/types';
 
-export const CHUNK_SIZE = 900 * 1024; // doc limit is 1 MiB
 export const MAX_SIZE = 10 * 1024 * 1024;
 
 type Progress = (done: number, total: number) => void;
 
 /** Writes chunks 0..n-1 one by one (each ~900 KB; a batch could pass the 10 MiB request cap). */
 async function writeChunks(id: string, file: File, onProgress: Progress): Promise<number> {
-  const buf = new Uint8Array(await file.arrayBuffer());
-  const total = Math.max(1, Math.ceil(buf.length / CHUNK_SIZE));
+  const chunks = splitChunks(new Uint8Array(await file.arrayBuffer()));
+  const total = chunks.length;
   onProgress(0, total);
   for (let i = 0; i < total; i++) {
-    const data = Bytes.fromUint8Array(buf.subarray(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE));
+    const data = Bytes.fromUint8Array(chunks[i]);
     await setDoc(doc(db, 'stars', id, 'chunks', String(i)), { data });
     onProgress(i + 1, total);
   }
   return total;
 }
 
-async function deleteChunks(id: string, fromIndex = 0): Promise<void> {
+/** Deletes chunks >= fromIndex, plus the star doc in the same atomic batch when withDoc is set. */
+async function deleteChunks(id: string, fromIndex = 0, withDoc = false): Promise<void> {
   const snap = await getDocs(collection(db, 'stars', id, 'chunks'));
   const batch = writeBatch(db);
   for (const d of snap.docs) if (Number(d.id) >= fromIndex) batch.delete(d.ref);
+  if (withDoc) batch.delete(doc(db, 'stars', id));
   await batch.commit();
 }
 
@@ -79,8 +80,7 @@ export async function updateStar(
   await deleteChunks(star.id, chunkCount);
 }
 
-/** Chunks first, doc last. */
+/** One batch: Firestore applies it all or nothing, so no star is left without its audio. */
 export async function removeStar(id: string): Promise<void> {
-  await deleteChunks(id);
-  await deleteDoc(doc(db, 'stars', id));
+  await deleteChunks(id, 0, true);
 }

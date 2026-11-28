@@ -15,12 +15,15 @@
   let AdminComp: Component<{ onclose: () => void; onchange: () => void }> | undefined =
     $state();
   let adminOpen = $state(false);
+  let loadError = $state(false);
 
   async function refresh() {
     try {
       stars = await listStars();
+      loadError = false;
     } catch (e) {
       console.error(e);
+      loadError = true;
       return;
     }
     const opened = getOpened();
@@ -70,6 +73,10 @@
 </script>
 
 <canvas bind:this={canvas} aria-label="Ciel étoilé"></canvas>
+
+{#if loadError}
+  <p class="load-error" role="alert">Le ciel n'a pas pu se charger, rechargez la page.</p>
+{/if}
 
 {#if !entered}
   <Intro onenter={enter} />

@@ -1,5 +1,6 @@
 import { collection, getDocs, orderBy, query } from 'firebase/firestore';
 import type { Bytes } from 'firebase/firestore';
+import { joinChunks } from './chunks';
 import { db } from './firebase';
 import type { Star, StarDoc } from './types';
 
@@ -15,12 +16,11 @@ export async function loadAudio(star: Star): Promise<string> {
   const cached = audioCache.get(star.id);
   if (cached) return cached;
   const snap = await getDocs(collection(db, 'stars', star.id, 'chunks'));
-  // Doc IDs are the chunk index as strings; sort numerically.
-  const parts = snap.docs
-    .sort((a, b) => Number(a.id) - Number(b.id))
-    .map((d) => (d.data().data as Bytes).toUint8Array() as Uint8Array<ArrayBuffer>);
-  if (parts.length !== star.chunkCount) throw new Error('chunks manquants');
-  const url = URL.createObjectURL(new Blob(parts, { type: star.audioMime }));
+  if (snap.size !== star.chunkCount) throw new Error('chunks manquants');
+  const bytes = joinChunks(
+    snap.docs.map((d) => ({ id: d.id, data: (d.data().data as Bytes).toUint8Array() })),
+  );
+  const url = URL.createObjectURL(new Blob([bytes], { type: star.audioMime }));
   audioCache.set(star.id, url);
   return url;
 }

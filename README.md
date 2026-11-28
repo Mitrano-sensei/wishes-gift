@@ -10,7 +10,7 @@ Free stack: GitHub Pages + Firebase Spark (Firestore + Auth). Audio lives in Fir
 3. Register a **Web app**. Copy `.env.example` to `.env` and fill in its config values.
    For CI, add the same `VITE_FIREBASE_*` names as **GitHub repo variables** (Settings → Secrets and variables → Actions → Variables).
 4. Add `<user>.github.io` to Auth → Settings → **Authorized domains**.
-5. Push to GitHub on `main`. In Settings → Pages, set the source to **GitHub Actions**.
+5. Push to GitHub on `master`. In Settings → Pages, set the source to **GitHub Actions**.
    The workflow sets the Vite `base` to `/<repo-name>/` automatically.
 
 ## Develop
