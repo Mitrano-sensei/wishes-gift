@@ -1,8 +1,10 @@
 import {
   Bytes,
   collection,
+  deleteDoc,
   doc,
   getDocs,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -10,77 +12,116 @@ import {
 } from 'firebase/firestore';
 import { splitChunks } from '../lib/chunks';
 import { db } from '../lib/firebase';
-import type { Star } from '../lib/types';
+import type { Sky, SkyDoc, Sound, SoundDoc } from '../lib/types';
 
 export const MAX_SIZE = 10 * 1024 * 1024;
+export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 type Progress = (done: number, total: number) => void;
 
 /** Writes chunks 0..n-1 one by one (each ~900 KB; a batch could pass the 10 MiB request cap). */
-async function writeChunks(id: string, file: File, onProgress: Progress): Promise<number> {
+async function writeChunks(soundId: string, file: File, onProgress: Progress): Promise<number> {
   const chunks = splitChunks(new Uint8Array(await file.arrayBuffer()));
   const total = chunks.length;
   onProgress(0, total);
   for (let i = 0; i < total; i++) {
     const data = Bytes.fromUint8Array(chunks[i]);
-    await setDoc(doc(db, 'stars', id, 'chunks', String(i)), { data });
+    await setDoc(doc(db, 'sounds', soundId, 'chunks', String(i)), { data });
     onProgress(i + 1, total);
   }
   return total;
 }
 
-/** Deletes chunks >= fromIndex, plus the star doc in the same atomic batch when withDoc is set. */
-async function deleteChunks(id: string, fromIndex = 0, withDoc = false): Promise<void> {
-  const snap = await getDocs(collection(db, 'stars', id, 'chunks'));
+// ---- Sounds ----
+
+export async function listSounds(): Promise<Sound[]> {
+  const snap = await getDocs(collection(db, 'sounds'));
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as SoundDoc) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Chunks first, sound doc last: a failed upload never leaves a sound with missing bytes. */
+export async function createSound(name: string, file: File, onProgress: Progress): Promise<void> {
+  const ref = doc(collection(db, 'sounds'));
+  const chunkCount = await writeChunks(ref.id, file, onProgress);
+  await setDoc(ref, {
+    name,
+    mime: file.type,
+    chunkCount,
+    size: file.size,
+    createdAt: serverTimestamp(),
+  });
+}
+
+/** Chunks and sound doc in one atomic batch. The admin blocks this while a star uses the sound. */
+export async function removeSound(id: string): Promise<void> {
+  const snap = await getDocs(collection(db, 'sounds', id, 'chunks'));
   const batch = writeBatch(db);
-  for (const d of snap.docs) if (Number(d.id) >= fromIndex) batch.delete(d.ref);
-  if (withDoc) batch.delete(doc(db, 'stars', id));
+  for (const d of snap.docs) batch.delete(d.ref);
+  batch.delete(doc(db, 'sounds', id));
   await batch.commit();
 }
 
-/** Chunks first, star doc last: a failed upload never leaves a visible broken star. */
+// ---- Skies ----
+
+export async function listSkies(): Promise<Sky[]> {
+  const snap = await getDocs(collection(db, 'skies'));
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as SkyDoc) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function createSky(slug: string, name: string): Promise<void> {
+  if (slug.length < 2 || slug.length > 40 || !SLUG_RE.test(slug)) {
+    throw new Error('lien invalide (2 à 40 caractères : a-z, 0-9 et tirets)');
+  }
+  const ref = doc(db, 'skies', slug);
+  await runTransaction(db, async (tx) => {
+    if ((await tx.get(ref)).exists()) throw new Error('Ce lien existe déjà');
+    tx.set(ref, { name, createdAt: serverTimestamp() });
+  });
+}
+
+export async function renameSky(slug: string, name: string): Promise<void> {
+  await updateDoc(doc(db, 'skies', slug), { name });
+}
+
+/** Stars and sky doc in one batch. Sounds are kept. */
+export async function removeSky(slug: string): Promise<void> {
+  const snap = await getDocs(collection(db, 'skies', slug, 'stars'));
+  const batch = writeBatch(db);
+  for (const d of snap.docs) batch.delete(d.ref);
+  batch.delete(doc(db, 'skies', slug));
+  await batch.commit();
+}
+
+// ---- Stars ----
+
 export async function createStar(
+  slug: string,
   title: string,
   message: string,
-  file: File,
-  onProgress: Progress,
+  soundId: string | null,
 ): Promise<void> {
-  const ref = doc(collection(db, 'stars'));
-  const chunkCount = await writeChunks(ref.id, file, onProgress);
-  await setDoc(ref, {
+  await setDoc(doc(collection(db, 'skies', slug, 'stars')), {
     title,
     message,
-    audioMime: file.type,
-    chunkCount,
-    audioSize: file.size,
+    soundId,
     createdAt: serverTimestamp(),
   });
 }
 
 export async function updateStar(
-  star: Star,
+  slug: string,
+  id: string,
   title: string,
   message: string,
-  file: File | undefined,
-  onProgress: Progress,
+  soundId: string | null,
 ): Promise<void> {
-  if (!file) {
-    await updateDoc(doc(db, 'stars', star.id), { title, message });
-    return;
-  }
-  // shortcut: overwrites chunks in place, so a failed replacement breaks this star's audio; re-upload to fix.
-  const chunkCount = await writeChunks(star.id, file, onProgress);
-  await updateDoc(doc(db, 'stars', star.id), {
-    title,
-    message,
-    audioMime: file.type,
-    chunkCount,
-    audioSize: file.size,
-  });
-  await deleteChunks(star.id, chunkCount);
+  await updateDoc(doc(db, 'skies', slug, 'stars', id), { title, message, soundId });
 }
 
-/** One batch: Firestore applies it all or nothing, so no star is left without its audio. */
-export async function removeStar(id: string): Promise<void> {
-  await deleteChunks(id, 0, true);
+export async function removeStar(slug: string, id: string): Promise<void> {
+  await deleteDoc(doc(db, 'skies', slug, 'stars', id));
 }

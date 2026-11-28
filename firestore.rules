@@ -1,12 +1,23 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
-    match /stars/{id} {
-      allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == 'T5NMsRr53Od9DJQAbsFRXwYuHtW2';
+    function isAuthor() {
+      return request.auth != null && request.auth.uid == 'T5NMsRr53Od9DJQAbsFRXwYuHtW2';
+    }
+    match /skies/{sky} {
+      allow get: if true;
+      allow list, write: if isAuthor();
+      match /stars/{id} {
+        allow read: if true;
+        allow write: if isAuthor();
+      }
+    }
+    match /sounds/{id} {
+      allow get: if true;
+      allow list, write: if isAuthor();
       match /chunks/{i} {
         allow read: if true;
-        allow write: if request.auth != null && request.auth.uid == 'T5NMsRr53Od9DJQAbsFRXwYuHtW2';
+        allow write: if isAuthor();
       }
     }
   }

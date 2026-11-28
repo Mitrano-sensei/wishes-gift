@@ -2,13 +2,15 @@
   import { onMount, type Component } from 'svelte';
   import Intro from './components/Intro.svelte';
   import StarModal from './components/StarModal.svelte';
-  import { createSky, type Sky } from './lib/sky';
-  import { getOpened, listStars, saveOpened } from './lib/stars';
+  import { createSky, type SkyCanvas } from './lib/sky';
+  import { getOpened, getSky, listStars, saveOpened, slugFromUrl } from './lib/stars';
   import { watchSecret } from './lib/secret';
   import type { Star } from './lib/types';
 
   let canvas: HTMLCanvasElement;
-  let sky: Sky | undefined;
+  let sky: SkyCanvas | undefined;
+  const slug = slugFromUrl();
+  let missing = $state(false);
   let entered = $state(false);
   let stars: Star[] = $state([]);
   let current: Star | undefined = $state();
@@ -19,7 +21,8 @@
 
   async function refresh() {
     try {
-      stars = await listStars();
+      missing = !slug || !(await getSky(slug));
+      stars = missing ? [] : await listStars(slug);
       loadError = false;
     } catch (e) {
       console.error(e);
@@ -76,6 +79,8 @@
 
 {#if loadError}
   <p class="load-error" role="alert">Le ciel n'a pas pu se charger, rechargez la page.</p>
+{:else if missing && entered}
+  <p class="load-error">Ce ciel n'existe pas.</p>
 {/if}
 
 {#if !entered}

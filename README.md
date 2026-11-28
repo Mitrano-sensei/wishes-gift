@@ -1,6 +1,7 @@
 # Ciel étoilé
 
-A black sky of roaming stars. Click a message star to read a note and hear a recorded audio clip.
+A black sky of roaming stars. Click a message star to read a note and, if it has one, hear a recorded audio clip.
+Each friend gets their own sky at `https://<user>.github.io/<repo>/<slug>`, for example `…/flavie-audio/flavie`.
 Free stack: GitHub Pages + Firebase Spark (Firestore + Auth). Audio lives in Firestore as 900 KB binary chunks.
 
 ## Setup
@@ -27,11 +28,25 @@ npm run build && npm run preview
 - Desktop: type `etoile` anywhere on the page.
 - Mobile: tap the top-left corner 5 times within 2 seconds.
 
-Log in with the author account, then add, edit or delete stars. Audio upload: mp3 / m4a / ogg / webm, max 10 MB.
-Tip: export voice at 64–96 kbps mono to keep files small.
+Log in with the author account. The admin has two tabs:
+
+- **Ciels**: create a sky (friend's name + link slug), copy its link, rename it, delete it, or open it to add, edit and delete its stars.
+  - The slug is the sky's ID and cannot be changed later. To change it, create a new sky.
+  - Slugs can be guessed (`/marie`). Visitors cannot list skies, but use a less obvious slug such as `marie-7k3` if a sky must stay private.
+  - The old root URL (`/`) and unknown slugs show "Ce ciel n'existe pas."
+- **Sons**: the sound library. Upload once, then pick the sound in any star of any sky (or "Aucun son").
+  mp3 / m4a / ogg / webm, max 10 MB. Sounds cannot be replaced; pick another one in the star instead.
+  A sound used by a star cannot be deleted.
+  Tip: export voice at 64–96 kbps mono to keep files small.
+
+Star messages use a visual editor (bold, italic, underline, links, lists, colors, sizes and fonts).
+The fonts are Playfair Display, Dancing Script, Caveat and Lora, loaded from Google Fonts in `index.html`.
+To change them, edit `FONTS` in `src/lib/richtext.ts`, the font link in `index.html` and the picker labels in `src/admin/RichEditor.svelte`.
 
 ## Notes
 
 - The Firebase web config is public by design. The Firestore rules are the real protection.
-- Firestore is publicly readable, so a tech-savvy visitor could read the messages through the API. Accepted.
+- Whoever opens a sky can read all its messages through the API, and fetch any sound whose ID they see. Accepted.
+- GitHub Pages has no rewrites: the workflow copies `index.html` to `404.html`, so `/<slug>` loads the app with HTTP status 404.
+  Browsers show it normally, but some link previews (WhatsApp, iMessage) may show no preview card.
 - Opened stars (gold) are remembered per device in `localStorage`.

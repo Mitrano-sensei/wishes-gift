@@ -2,47 +2,119 @@
   import '@picocss/pico/css/pico.conditional.min.css';
   import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
   import { auth } from './auth';
-  import { forgetAudio, listStars } from '../lib/stars';
-  import type { Star } from '../lib/types';
+  import { listStars, skyUrl } from '../lib/stars';
+  import type { Sky, Sound, Star } from '../lib/types';
   import Login from './Login.svelte';
+  import SoundList from './SoundList.svelte';
   import StarForm from './StarForm.svelte';
-  import { removeStar } from './upload';
+  import {
+    createSky,
+    listSkies,
+    listSounds,
+    removeSky,
+    removeStar,
+    renameSky,
+  } from './upload';
 
   let { onclose, onchange }: { onclose: () => void; onchange: () => void } = $props();
 
   let user: User | null | undefined = $state();
-  let stars: Star[] = $state([]);
+  let tab: 'skies' | 'sounds' = $state('skies');
+  let skies: Sky[] = $state([]);
+  let starsBySky: Record<string, Star[]> = $state({});
+  let sounds: Sound[] = $state([]);
+  let openSlug: string | undefined = $state();
   let editing: Star | 'new' | undefined = $state();
   let error = $state('');
+  let copied = $state('');
 
-  const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} Mo`;
+  let newName = $state('');
+  let newSlug = $state('');
+  let slugTouched = false;
+  let creating = $state(false);
+
+  // Counted client-side from every sky's stars: tiny data, and no collection-group index needed.
+  let usage = $derived.by(() => {
+    const m = new Map<string, number>();
+    for (const list of Object.values(starsBySky))
+      for (const s of list) if (s.soundId) m.set(s.soundId, (m.get(s.soundId) ?? 0) + 1);
+    return m;
+  });
+  let soundName = $derived(new Map(sounds.map((s) => [s.id, s.name])));
+  let openSky = $derived(skies.find((s) => s.id === openSlug));
+
+  const toSlug = (name: string) =>
+    name
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40);
 
   async function refresh() {
     error = '';
     try {
-      stars = await listStars();
+      [skies, sounds] = await Promise.all([listSkies(), listSounds()]);
+      const lists = await Promise.all(skies.map((s) => listStars(s.id)));
+      starsBySky = Object.fromEntries(skies.map((s, i) => [s.id, lists[i]]));
     } catch (e) {
       error = `Erreur de chargement : ${(e as Error).message}`;
     }
   }
 
-  async function remove(star: Star) {
-    if (!confirm(`Supprimer « ${star.title} » ?`)) return;
-    try {
-      await removeStar(star.id);
-      forgetAudio(star.id);
-    } catch (e) {
-      error = `Suppression impossible : ${(e as Error).message}`;
-    }
+  async function changed() {
     await refresh();
     onchange();
   }
 
-  async function saved(id: string | undefined) {
-    if (id) forgetAudio(id);
+  async function run(label: string, action: () => Promise<void>) {
+    try {
+      await action();
+    } catch (e) {
+      error = `${label} : ${(e as Error).message}`;
+      return;
+    }
+    await changed();
+  }
+
+  async function addSky(e: SubmitEvent) {
+    e.preventDefault();
+    creating = true;
+    await run('Création impossible', () => createSky(newSlug, newName.trim()));
+    creating = false;
+    if (!error) {
+      newName = newSlug = '';
+      slugTouched = false;
+    }
+  }
+
+  function rename(sky: Sky) {
+    const name = prompt('Nouveau nom', sky.name)?.trim();
+    if (name && name !== sky.name) run('Renommage impossible', () => renameSky(sky.id, name));
+  }
+
+  function deleteSky(sky: Sky) {
+    const n = starsBySky[sky.id]?.length ?? 0;
+    if (!confirm(`Supprimer le ciel « ${sky.name} » et ses ${n} étoile(s) ? Les sons sont gardés.`))
+      return;
+    run('Suppression impossible', () => removeSky(sky.id));
+  }
+
+  function deleteStar(star: Star) {
+    if (!confirm(`Supprimer « ${star.title} » ?`)) return;
+    run('Suppression impossible', () => removeStar(openSlug!, star.id));
+  }
+
+  async function copy(slug: string) {
+    await navigator.clipboard.writeText(skyUrl(slug));
+    copied = slug;
+    setTimeout(() => copied === slug && (copied = ''), 1500);
+  }
+
+  async function saved() {
     editing = undefined;
-    await refresh();
-    onchange();
+    await changed();
   }
 
   $effect(() =>
@@ -66,33 +138,97 @@
       <p aria-busy="true">Chargement…</p>
     {:else if user === null}
       <Login />
-    {:else if editing}
+    {:else if editing && openSlug}
       <StarForm
+        slug={openSlug}
         star={editing === 'new' ? undefined : editing}
+        {sounds}
         onsaved={saved}
         oncancel={() => (editing = undefined)}
       />
     {:else}
+      <div role="group">
+        <button class:outline={tab !== 'skies'} onclick={() => (tab = 'skies')}>Ciels</button>
+        <button class:outline={tab !== 'sounds'} onclick={() => (tab = 'sounds')}>Sons</button>
+      </div>
       {#if error}<p class="pico-color-red-500">{error}</p>{/if}
-      <button onclick={() => (editing = 'new')}>Nouvelle étoile</button>
-      {#if stars.length === 0}
-        <p>Aucune étoile pour l'instant.</p>
+
+      {#if tab === 'sounds'}
+        <SoundList {sounds} {usage} onchange={changed} />
+      {:else if openSky}
+        <button class="secondary outline" onclick={() => (openSlug = undefined)}>← Ciels</button>
+        <h3>{openSky.name} <small>/{openSky.id}</small></h3>
+        <button onclick={() => (editing = 'new')}>Nouvelle étoile</button>
+        {#if !starsBySky[openSky.id]?.length}
+          <p>Aucune étoile pour l'instant.</p>
+        {:else}
+          <table>
+            <tbody>
+              {#each starsBySky[openSky.id] as star (star.id)}
+                <tr>
+                  <td>{star.title}</td>
+                  <td><small>{star.soundId ? (soundName.get(star.soundId) ?? '?') : 'Aucun son'}</small></td>
+                  <td class="actions">
+                    <button class="secondary outline" onclick={() => (editing = star)}>Modifier</button>
+                    <button class="contrast outline" onclick={() => deleteStar(star)}>Supprimer</button>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
       {:else}
-        <table>
-          <tbody>
-            {#each stars as star (star.id)}
-              <tr>
-                <td>{star.title}</td>
-                <td>{mb(star.audioSize)}</td>
-                <td class="actions">
-                  <button class="secondary outline" onclick={() => (editing = star)}>Modifier</button>
-                  <button class="contrast outline" onclick={() => remove(star)}>Supprimer</button>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        {#if skies.length === 0}
+          <p>Aucun ciel pour l'instant.</p>
+        {:else}
+          <table>
+            <tbody>
+              {#each skies as sky (sky.id)}
+                <tr>
+                  <td>{sky.name}<br /><small>/{sky.id} · {starsBySky[sky.id]?.length ?? 0} étoile(s)</small></td>
+                  <td class="actions">
+                    <button onclick={() => (openSlug = sky.id)}>Ouvrir</button>
+                    <button class="secondary outline" onclick={() => copy(sky.id)}>
+                      {copied === sky.id ? 'Copié !' : 'Copier le lien'}
+                    </button>
+                    <button class="secondary outline" onclick={() => rename(sky)}>Renommer</button>
+                    <button class="contrast outline" onclick={() => deleteSky(sky)}>Supprimer</button>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+
+        <form onsubmit={addSky}>
+          <h3>Nouveau ciel</h3>
+          <div class="grid">
+            <label>
+              Prénom de l'ami·e
+              <input
+                bind:value={newName}
+                oninput={() => !slugTouched && (newSlug = toSlug(newName))}
+                required
+                maxlength="80"
+              />
+            </label>
+            <label>
+              Lien
+              <input
+                bind:value={newSlug}
+                oninput={() => (slugTouched = true)}
+                required
+                minlength="2"
+                maxlength="40"
+                pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              />
+            </label>
+          </div>
+          <small>Le lien ne peut pas être changé ensuite. Un lien simple (ex. /marie) peut être deviné.</small>
+          <button type="submit" aria-busy={creating} disabled={creating}>Créer</button>
+        </form>
       {/if}
+
       <footer>
         <button class="secondary" onclick={() => signOut(auth)}>Se déconnecter</button>
       </footer>
@@ -110,7 +246,7 @@
     background: rgba(0, 0, 0, 0.75);
   }
   article {
-    max-width: 40rem;
+    max-width: 52rem;
     margin: 0 auto;
   }
   header {

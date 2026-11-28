@@ -1,27 +1,50 @@
-import { collection, getDocs, orderBy, query } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
 import type { Bytes } from 'firebase/firestore';
 import { joinChunks } from './chunks';
 import { db } from './firebase';
-import type { Star, StarDoc } from './types';
+import type { Sky, SkyDoc, Sound, SoundDoc, Star, StarDoc } from './types';
 
-export async function listStars(): Promise<Star[]> {
-  const snap = await getDocs(query(collection(db, 'stars'), orderBy('createdAt')));
+/** Sky slug from the URL: `<base>/flavie` gives `flavie`. Empty string means no sky. */
+export function slugFromUrl(): string {
+  const base = import.meta.env.BASE_URL;
+  let path = location.pathname;
+  if (path.startsWith(base)) path = path.slice(base.length);
+  return decodeURIComponent(path).replace(/^\/+|\/+$/g, '').toLowerCase();
+}
+
+export function skyUrl(slug: string): string {
+  return location.origin + import.meta.env.BASE_URL + slug;
+}
+
+export async function getSky(slug: string): Promise<Sky | undefined> {
+  const snap = await getDoc(doc(db, 'skies', slug));
+  return snap.exists() ? { id: snap.id, ...(snap.data() as SkyDoc) } : undefined;
+}
+
+export async function listStars(slug: string): Promise<Star[]> {
+  const snap = await getDocs(query(collection(db, 'skies', slug, 'stars'), orderBy('createdAt')));
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as StarDoc) }));
+}
+
+export async function getSound(id: string): Promise<Sound> {
+  const snap = await getDoc(doc(db, 'sounds', id));
+  if (!snap.exists()) throw new Error('son introuvable');
+  return { id: snap.id, ...(snap.data() as SoundDoc) };
 }
 
 const audioCache = new Map<string, string>();
 
-/** Fetch all chunks of a star, join them into a Blob and return a cached object URL. */
-export async function loadAudio(star: Star): Promise<string> {
-  const cached = audioCache.get(star.id);
+/** Fetch all chunks of a sound, join them into a Blob and return an object URL cached per sound. */
+export async function loadAudio(sound: Sound): Promise<string> {
+  const cached = audioCache.get(sound.id);
   if (cached) return cached;
-  const snap = await getDocs(collection(db, 'stars', star.id, 'chunks'));
-  if (snap.size !== star.chunkCount) throw new Error('chunks manquants');
+  const snap = await getDocs(collection(db, 'sounds', sound.id, 'chunks'));
+  if (snap.size !== sound.chunkCount) throw new Error('chunks manquants');
   const bytes = joinChunks(
     snap.docs.map((d) => ({ id: d.id, data: (d.data().data as Bytes).toUint8Array() })),
   );
-  const url = URL.createObjectURL(new Blob([bytes], { type: star.audioMime }));
-  audioCache.set(star.id, url);
+  const url = URL.createObjectURL(new Blob([bytes], { type: sound.mime }));
+  audioCache.set(sound.id, url);
   return url;
 }
 

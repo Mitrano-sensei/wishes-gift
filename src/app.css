@@ -14,7 +14,7 @@ canvas {
   position: fixed;
   inset: 0;
   display: block;
-  touch-action: manipulation;
+  touch-action: none; /* finger drags drive the cursor star instead of panning */
 }
 
 /* Star message modal (viewer side, not Pico) */
@@ -57,8 +57,26 @@ canvas {
   color: #ffd27a;
 }
 .modal .message {
-  white-space: pre-wrap;
   line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+/* Base look for editor HTML; inline color/font/size from the editor override it. */
+.modal .message p,
+.modal .message ul,
+.modal .message ol {
+  margin: 0 0 0.6em;
+}
+.modal .message h2,
+.modal .message h3 {
+  margin: 0.8em 0 0.4em;
+  font-weight: normal;
+}
+.modal .message ul,
+.modal .message ol {
+  padding-left: 1.5em;
+}
+.modal .message a {
+  color: #ffd27a;
 }
 .modal audio {
   width: 100%;

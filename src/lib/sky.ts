@@ -10,7 +10,7 @@ export interface SkyStar {
   phase: number;
 }
 
-export interface Sky {
+export interface SkyCanvas {
   setMessageStars(stars: { id: string; opened: boolean }[]): void;
   markOpened(id: string): void;
   pause(): void;
@@ -27,7 +27,7 @@ const HIT_RADIUS = 24;
 export function createSky(
   canvas: HTMLCanvasElement,
   { onStarClick }: { onStarClick: (id: string) => void },
-): Sky {
+): SkyCanvas {
   const ctx = canvas.getContext('2d')!;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const speedScale = reduced ? 0.25 : 1;
@@ -37,6 +37,8 @@ export function createSky(
   let raf = 0;
   let running = false;
   let last = 0;
+  // Cursor (or finger) acts as a drawn-only message star: links, never moves, never clickable.
+  let pointer: SkyStar | null = null;
 
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -109,10 +111,11 @@ export function createSky(
     ctx.clearRect(0, 0, w, h);
 
     // Links: O(n²), fine for ~150 stars.
-    for (let i = 0; i < stars.length; i++) {
-      const a = stars[i];
-      for (let j = i + 1; j < stars.length; j++) {
-        const b = stars[j];
+    const linked = pointer ? [...stars, pointer] : stars;
+    for (let i = 0; i < linked.length; i++) {
+      const a = linked[i];
+      for (let j = i + 1; j < linked.length; j++) {
+        const b = linked[j];
         const both = a.kind === 'message' && b.kind === 'message';
         const th = both ? MSG_LINK : FILLER_LINK;
         const dx = a.x - b.x;
@@ -155,6 +158,17 @@ export function createSky(
         ctx.fill();
       }
     }
+
+    if (pointer) {
+      const g = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 8);
+      g.addColorStop(0, `rgba(${WHITE}, 0.8)`);
+      g.addColorStop(0.25, `rgba(${WHITE}, 0.5)`);
+      g.addColorStop(1, `rgba(${WHITE}, 0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   function frame(t: number) {
@@ -181,22 +195,35 @@ export function createSky(
     return best;
   }
 
+  function setPointer(e: PointerEvent) {
+    pointer = { x: e.clientX, y: e.clientY, vx: 0, vy: 0, r: 2, kind: 'message', opened: false, phase: 0 };
+  }
+
   const onDown = (e: PointerEvent) => {
     if (!running) return;
+    setPointer(e);
     const s = hit(e.clientX, e.clientY);
     if (s?.id) onStarClick(s.id);
   };
   const onMove = (e: PointerEvent) => {
-    if (e.pointerType !== 'mouse') return;
-    canvas.style.cursor = running && hit(e.clientX, e.clientY) ? 'pointer' : 'default';
+    if (!running) return;
+    setPointer(e);
+    if (e.pointerType === 'mouse') canvas.style.cursor = hit(e.clientX, e.clientY) ? 'pointer' : 'default';
+  };
+  const onLeave = () => (pointer = null);
+  const onUp = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse') pointer = null;
   };
 
   canvas.addEventListener('pointerdown', onDown);
   canvas.addEventListener('pointermove', onMove);
+  canvas.addEventListener('pointerleave', onLeave);
+  canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('pointercancel', onLeave);
   window.addEventListener('resize', resize);
   resize();
 
-  const sky: Sky = {
+  const sky: SkyCanvas = {
     setMessageStars(list) {
       const keep = new Map(stars.filter((s) => s.kind === 'message').map((s) => [s.id, s]));
       stars = stars.filter((s) => s.kind === 'filler');
@@ -218,6 +245,7 @@ export function createSky(
     },
     pause() {
       running = false;
+      pointer = null;
       cancelAnimationFrame(raf);
       canvas.style.cursor = 'default';
     },
@@ -231,6 +259,9 @@ export function createSky(
       sky.pause();
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerleave', onLeave);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onLeave);
       window.removeEventListener('resize', resize);
     },
   };

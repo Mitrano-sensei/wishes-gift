@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { loadAudio } from '../lib/stars';
+  import { sanitize } from '../lib/richtext';
+  import { getSound, loadAudio } from '../lib/stars';
   import type { Star } from '../lib/types';
 
   let { star, onclose }: { star: Star; onclose: () => void } = $props();
@@ -11,7 +12,7 @@
     error = false;
     src = '';
     try {
-      src = await loadAudio(star);
+      src = await loadAudio(await getSound(star.soundId!));
     } catch (e) {
       console.error(e);
       error = true;
@@ -24,7 +25,7 @@
   }
 
   $effect(() => {
-    load();
+    if (star.soundId) load();
   });
 </script>
 
@@ -35,14 +36,16 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="star-title">
     <button class="close" onclick={close} aria-label="Fermer">×</button>
     <h2 id="star-title">{star.title}</h2>
-    <p class="message">{star.message}</p>
-    {#if error}
-      <p class="status">Impossible de charger l'audio</p>
-      <button class="retry" onclick={load}>Réessayer</button>
-    {:else if src}
-      <audio bind:this={audio} {src} controls autoplay></audio>
-    {:else}
-      <p class="status">Chargement…</p>
+    <div class="message">{@html sanitize(star.message)}</div>
+    {#if star.soundId}
+      {#if error}
+        <p class="status">Impossible de charger l'audio</p>
+        <button class="retry" onclick={load}>Réessayer</button>
+      {:else if src}
+        <audio bind:this={audio} {src} controls autoplay></audio>
+      {:else}
+        <p class="status">Chargement…</p>
+      {/if}
     {/if}
   </div>
 </div>
