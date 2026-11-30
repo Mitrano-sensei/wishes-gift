@@ -11,7 +11,11 @@ function setup(reduced: boolean) {
     devicePixelRatio: 1,
     matchMedia: () => ({ matches: reduced }),
   });
-  const ctx: object = new Proxy({}, { get: () => () => ({ addColorStop() {} }), set: () => true });
+  const strokes: unknown[] = [];
+  const ctx: object = new Proxy(
+    {},
+    { get: () => () => ({ addColorStop() {} }), set: (_, k, v) => (k === 'strokeStyle' && strokes.push(v), true) },
+  );
   const makeCanvas = () => Object.assign(new EventTarget(), { style: {}, getContext: () => ctx });
   vi.stubGlobal('window', win);
   vi.stubGlobal('document', { createElement: makeCanvas });
@@ -24,7 +28,7 @@ function setup(reduced: boolean) {
   sky.resume();
   const click = () =>
     canvas.dispatchEvent(Object.assign(new Event('pointerdown'), { clientX: 400, clientY: 300, pointerType: 'mouse' }));
-  return { sky, onStarClick, click };
+  return { sky, onStarClick, click, strokes };
 }
 
 afterEach(() => {
@@ -64,4 +68,15 @@ test('skyColors keeps two hex colors and rejects anything else', async () => {
   expect(skyColors(['#112233', '#AABBCC'])).toEqual(['#112233', '#AABBCC']);
   for (const bad of [undefined, null, '#112233', ['#112233'], ['#112233', 'red'], ['#112233', '#123'], [1, 2]])
     expect(skyColors(bad)).toEqual(DEFAULT_COLORS);
+});
+
+test('opened stars are chained by a faint gold line', () => {
+  const { sky, strokes } = setup(false);
+  const chainLine = 'rgba(255, 210, 122, 0.25)';
+  sky.pause();
+  sky.setMessageStars([{ id: 'a', opened: true }, { id: 'b', opened: false }]);
+  expect(strokes).not.toContain(chainLine);
+  sky.setMessageStars([{ id: 'a', opened: true }, { id: 'b', opened: true }]);
+  expect(strokes).toContain(chainLine);
+  sky.destroy();
 });

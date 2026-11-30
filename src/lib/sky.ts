@@ -15,6 +15,7 @@ export interface SkyStar {
 }
 
 export interface SkyCanvas {
+  /** Opened stars are chained in list order, so pass them in the order they were opened. */
   setMessageStars(stars: { id: string; opened: boolean }[]): void;
   markOpened(id: string): void;
   /** Background gradient, center then edge; anything not `#rrggbb` falls back to the default. */
@@ -36,6 +37,8 @@ const METEOR_LIFE = 0.8; // s
 const RING_MS = 400;
 const RING_RADIUS = 60;
 const CLICK_DELAY = 250; // ms, so the ring shows before the modal opens
+const CHAIN_FADE_MS = 1000;
+const CHAIN_MAX = 0.4; // of min(w, h): longer segments are skipped, they cross the screen after a wrap
 export const DEFAULT_COLORS: [string, string] = ['#0b1030', '#000000'];
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 
@@ -84,6 +87,9 @@ export function createSky(
   let bgAge = 0;
   let nebulae: Nebula[] = [];
   let colors = DEFAULT_COLORS;
+  // Opened message stars in the order they were opened, linked as a gold constellation.
+  let chain: SkyStar[] = [];
+  let chainT0 = -Infinity; // fade-in start of the newest segment
 
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
   const colorOf = (s: SkyStar) => (s.kind === 'message' && s.opened ? GOLD : s.tint);
@@ -280,6 +286,20 @@ export function createSky(
       }
     }
 
+    const maxLen = CHAIN_MAX * Math.min(w, h);
+    ctx.lineWidth = 0.8;
+    for (let i = 1; i < chain.length; i++) {
+      const a = chain[i - 1];
+      const b = chain[i];
+      if (Math.hypot(a.x - b.x, a.y - b.y) > maxLen) continue;
+      const fade = i === chain.length - 1 ? Math.min(1, Math.max(0, (t - chainT0) / CHAIN_FADE_MS)) : 1;
+      ctx.strokeStyle = `rgba(${GOLD}, ${0.25 * fade})`;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
     for (const s of stars) {
       if (s.kind === 'filler') {
         const alpha = (0.55 + 0.45 * Math.sin(time * 1.7 + s.phase)) * (0.4 + 0.6 * s.z);
@@ -427,11 +447,16 @@ export function createSky(
           stars.push(makeStar('message', m.id, m.opened));
         }
       }
+      chain = stars.filter((s) => s.kind === 'message' && s.opened);
       if (!running) draw(last);
     },
     markOpened(id) {
       const s = stars.find((x) => x.id === id);
-      if (s) s.opened = true;
+      if (s && !s.opened) {
+        s.opened = true;
+        chain.push(s);
+        chainT0 = performance.now();
+      }
       if (!running) draw(last);
     },
     pause() {

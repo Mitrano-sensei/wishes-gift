@@ -57,6 +57,7 @@
     const m = new Map<string, number>();
     for (const list of Object.values(starsBySky))
       for (const s of list) if (s.soundId) m.set(s.soundId, (m.get(s.soundId) ?? 0) + 1);
+    for (const s of skies) if (s.ambientSoundId) m.set(s.ambientSoundId, (m.get(s.ambientSoundId) ?? 0) + 1);
     return m;
   });
   let soundName = $derived(new Map(sounds.map((s) => [s.id, s.name])));
@@ -260,6 +261,21 @@
             </div>
             <button type="submit">Enregistrer les couleurs</button>
           </form>
+
+          <h3>Musique d'ambiance</h3>
+          <select
+            aria-label="Musique d'ambiance"
+            value={openSky.ambientSoundId ?? ''}
+            onchange={(e) => {
+              const ambientSoundId = e.currentTarget.value || null;
+              run('Enregistrement impossible', () => updateSky(openSlug!, { ambientSoundId }));
+            }}
+          >
+            <option value="">Aucune</option>
+            {#each sounds as s (s.id)}
+              <option value={s.id}>{s.name}</option>
+            {/each}
+          </select>
 
           <h3>Amis</h3>
           {#if friends.length === 0}

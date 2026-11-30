@@ -133,7 +133,7 @@ export async function createSky(slug: string, name: string): Promise<void> {
   });
 }
 
-export async function updateSky(slug: string, data: Partial<Pick<SkyDoc, 'name' | 'colors'>>): Promise<void> {
+export async function updateSky(slug: string, data: Partial<Pick<SkyDoc, 'name' | 'colors' | 'ambientSoundId'>>): Promise<void> {
   await updateDoc(doc(db, 'skies', slug), data);
 }
 

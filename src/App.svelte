@@ -3,7 +3,7 @@
   import Intro from './components/Intro.svelte';
   import StarModal from './components/StarModal.svelte';
   import { createSky, type SkyCanvas } from './lib/sky';
-  import { getOpened, getSky, listStars, saveOpened, slugFromUrl } from './lib/stars';
+  import { getOpened, getSky, getSound, listStars, loadAudio, saveOpened, slugFromUrl } from './lib/stars';
   import { watchSecret } from './lib/secret';
   import type { Star } from './lib/types';
 
@@ -18,11 +18,85 @@
     $state();
   let adminOpen = $state(false);
   let loadError = $state(false);
+  let skyName = $state('');
+
+  const AMBIENT = 0.25;
+  const DUCKED = 0.05;
+  const MUTED_KEY = 'ambient-muted';
+  let ambient: HTMLAudioElement;
+  let ambientId: string | null = null;
+  let hasAmbient = $state(false);
+  let started = false;
+  let fadeRaf = 0;
+
+  function readMuted() {
+    try {
+      return localStorage.getItem(MUTED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+  let muted = $state(readMuted());
+
+  function toggleMute() {
+    muted = !muted;
+    try {
+      localStorage.setItem(MUTED_KEY, muted ? '1' : '0');
+    } catch {}
+  }
+
+  // Note: iOS ignores element volume, so there the track plays at full volume and fades are no-ops.
+  function fadeTo(target: number, ms: number) {
+    cancelAnimationFrame(fadeRaf);
+    const from = ambient.volume;
+    const t0 = performance.now();
+    const tick = (t: number) => {
+      const p = Math.min(1, Math.max(0, (t - t0) / ms));
+      ambient.volume = from + (target - from) * p;
+      if (p < 1) fadeRaf = requestAnimationFrame(tick);
+    };
+    fadeRaf = requestAnimationFrame(tick);
+  }
+
+  function playAmbient() {
+    if (!started || !hasAmbient) return;
+    cancelAnimationFrame(fadeRaf);
+    ambient.volume = 0;
+    ambient
+      .play()
+      .then(() => fadeTo(current?.soundId ? DUCKED : AMBIENT, 2500))
+      .catch(console.error);
+  }
+
+  async function loadAmbient(id: string | null) {
+    if (id === ambientId) return;
+    ambientId = id;
+    ambient.pause();
+    ambient.removeAttribute('src');
+    hasAmbient = false;
+    if (!id) return;
+    try {
+      const url = await loadAudio(await getSound(id));
+      if (id !== ambientId) return;
+      ambient.src = url;
+      hasAmbient = true;
+      playAmbient();
+    } catch (e) {
+      console.error(e); // the sky works without its ambience
+    }
+  }
+
+  function startAmbient() {
+    started = true;
+    playAmbient();
+  }
 
   async function refresh() {
     try {
       const doc = slug ? await getSky(slug) : undefined;
       missing = !doc;
+      skyName = doc?.name ?? '';
+      loadAmbient(doc?.ambientSoundId ?? null);
       sky?.setColors(doc?.colors);
       stars = missing ? [] : await listStars(slug);
       loadError = false;
@@ -32,23 +106,29 @@
       return;
     }
     const opened = getOpened();
-    sky?.setMessageStars(stars.map((s) => ({ id: s.id, opened: opened.has(s.id) })));
+    // Opened stars first, in the order they were opened, so the constellation follows the reading path.
+    const order = [...opened];
+    const rank = (id: string) => (opened.has(id) ? order.indexOf(id) : order.length);
+    const list = stars.map((s) => ({ id: s.id, opened: opened.has(s.id) }));
+    sky?.setMessageStars(list.sort((a, b) => rank(a.id) - rank(b.id)));
   }
 
   function enter() {
     entered = true;
-    sky?.resume();
   }
 
   function openStar(id: string) {
     current = stars.find((s) => s.id === id);
-    if (current) sky?.pause();
+    if (!current) return;
+    sky?.pause();
+    if (current.soundId && hasAmbient) fadeTo(DUCKED, 600);
   }
 
   function closeStar() {
     if (current) {
       saveOpened(current.id);
       sky?.markOpened(current.id);
+      if (current.soundId && hasAmbient) fadeTo(AMBIENT, 1500);
     }
     current = undefined;
     if (!adminOpen) sky?.resume();
@@ -63,16 +143,18 @@
 
   function closeAdmin() {
     adminOpen = false;
-    if (entered && !current) sky?.resume();
+    if (!current) sky?.resume();
   }
 
   onMount(() => {
     sky = createSky(canvas, { onStarClick: openStar });
+    sky.resume(); // stars already drift, dimmed, behind the intro
     refresh();
     const stopSecret = watchSecret({ etoile: openAdmin });
     return () => {
       stopSecret();
       sky?.destroy();
+      cancelAnimationFrame(fadeRaf);
     };
   });
 </script>
@@ -85,8 +167,23 @@
   <p class="load-error">Ce ciel n'existe pas.</p>
 {/if}
 
+<audio bind:this={ambient} loop bind:muted></audio>
+
+{#if entered && hasAmbient}
+  <button class="mute" onclick={toggleMute} aria-label={muted ? 'Activer la musique' : 'Couper la musique'}>
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" />
+      {#if muted}
+        <path d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="1.6" fill="none" />
+      {:else}
+        <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="1.6" fill="none" />
+      {/if}
+    </svg>
+  </button>
+{/if}
+
 {#if !entered}
-  <Intro onenter={enter} />
+  <Intro name={skyName} onstart={startAmbient} onenter={enter} />
 {/if}
 
 {#if current}

@@ -75,7 +75,7 @@
           <td>{sound.name}</td>
           <td>{mb(sound.size)}</td>
           <td class="actions">
-            {#if used > 0}<small>Utilisé par {used} étoile(s)</small>{/if}
+            {#if used > 0}<small>Utilisé {used} fois</small>{/if}
             <button class="contrast outline" disabled={used > 0} onclick={() => remove(sound)}>
               Supprimer
             </button>

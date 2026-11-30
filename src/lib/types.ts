@@ -5,6 +5,8 @@ export interface SkyDoc {
   name: string;
   /** Background gradient, center then edge, as `#rrggbb`. Missing means the default night blue. */
   colors?: [string, string];
+  /** Looping ambient track (`sounds/{id}`), played after the intro. Missing or null means silence. */
+  ambientSoundId?: string | null;
   createdAt: Timestamp;
 }
 
