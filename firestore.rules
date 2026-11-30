@@ -26,12 +26,14 @@ service cloud.firestore {
       allow list, write: if isAuthor();
       match /stars/{id} {
         allow read: if true;
-        allow delete: if isAuthor() || isFriendOf(sky);
         allow write: if isAuthor();
-        // Friends sign new stars with their own username and cannot change a star's author.
+        // Friends sign new stars with their own username, and may edit or delete only their own stars.
         allow create: if isFriendOf(sky)
           && request.resource.data.get('author', null) == get(friendPath()).data.username;
+        allow delete: if isFriendOf(sky)
+          && resource.data.get('author', null) == get(friendPath()).data.username;
         allow update: if isFriendOf(sky)
+          && resource.data.get('author', null) == get(friendPath()).data.username
           && request.resource.data.get('author', null) == resource.data.get('author', null);
       }
     }
@@ -49,8 +51,10 @@ service cloud.firestore {
         allow create: if isFriend()
           && !exists(/databases/$(db)/documents/sounds/$(id));
         // get() reads the state before the batch, so the sound doc still exists during removeSound.
+        // Without a sound doc the chunks are leftovers of a failed upload, which createSound cleans up.
         allow delete: if isFriend()
-          && get(/databases/$(db)/documents/sounds/$(id)).data.sky == friendSky();
+          && (!exists(/databases/$(db)/documents/sounds/$(id))
+            || get(/databases/$(db)/documents/sounds/$(id)).data.sky == friendSky());
       }
     }
   }

@@ -3,10 +3,9 @@
   import { auth } from './auth';
   import { friendEmail } from './upload';
 
-  let { mode, slug }: { mode: 'author' | 'friend'; slug: string } = $props();
+  let { slug }: { slug: string } = $props();
 
-  let email = $state('');
-  let username = $state('');
+  let id = $state('');
   let password = $state('');
   let error = $state('');
   let busy = $state(false);
@@ -16,7 +15,8 @@
     busy = true;
     error = '';
     try {
-      const login = mode === 'friend' ? friendEmail(username.trim().toLowerCase(), slug) : email;
+      // The author types an e-mail; a friend types a username, mapped to its hidden e-mail for this sky.
+      const login = id.includes('@') ? id.trim() : friendEmail(id.trim().toLowerCase(), slug);
       await signInWithEmailAndPassword(auth, login, password);
     } catch {
       error = 'Identifiants incorrects.';
@@ -26,26 +26,15 @@
   }
 </script>
 
-{#if mode === 'friend' && !slug}
-  <p>Ouvrez le lien de votre ciel pour vous connecter.</p>
-{:else}
-  <form onsubmit={submit}>
-    {#if mode === 'friend'}
-      <label>
-        Nom d'utilisateur
-        <input bind:value={username} autocomplete="username" autocapitalize="none" required />
-      </label>
-    {:else}
-      <label>
-        E-mail
-        <input type="email" bind:value={email} autocomplete="username" required />
-      </label>
-    {/if}
-    <label>
-      Mot de passe
-      <input type="password" bind:value={password} autocomplete="current-password" required />
-    </label>
-    {#if error}<small>{error}</small>{/if}
-    <button type="submit" aria-busy={busy} disabled={busy}>Se connecter</button>
-  </form>
-{/if}
+<form onsubmit={submit}>
+  <label>
+    E-mail ou nom d'utilisateur
+    <input bind:value={id} autocomplete="username" autocapitalize="none" required />
+  </label>
+  <label>
+    Mot de passe
+    <input type="password" bind:value={password} autocomplete="current-password" required />
+  </label>
+  {#if error}<small>{error}</small>{/if}
+  <button type="submit" aria-busy={busy} disabled={busy}>Se connecter</button>
+</form>

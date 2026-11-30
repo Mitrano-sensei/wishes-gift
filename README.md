@@ -7,7 +7,8 @@ Free stack: GitHub Pages + Firebase Spark (Firestore + Auth). Audio lives in Fir
 ## Setup
 
 1. Create a Firebase project on the **Spark** plan. Enable **Firestore** (production mode) and **Auth → Email/Password**.
-2. In the Auth console, add one user (the author). Copy its UID into `firestore.rules` in place of `AUTHOR_UID`, then paste the rules into Firestore → Rules and publish.
+2. In the Auth console, add one user (the author). Copy its UID into `firestore.rules` (in `isAuthor()`) and into `AUTHOR` in `firestore.rules.test.ts`, then publish the rules with
+   `npx firebase deploy --only firestore:rules --project flavie-wishes` (or paste them into Firestore → Rules).
 3. Register a **Web app**. Copy `.env.example` to `.env` and fill in its config values.
    For CI, add the same `VITE_FIREBASE_*` names as **GitHub repo variables** (Settings → Secrets and variables → Actions → Variables).
 4. Add `<user>.github.io` to Auth → Settings → **Authorized domains**.
@@ -20,6 +21,8 @@ Free stack: GitHub Pages + Firebase Spark (Firestore + Auth). Audio lives in Fir
 npm install
 npm run dev      # http://localhost:5173
 npm run check    # svelte-check, strict TS
+npm test         # unit tests
+npm run test:rules  # Firestore rules tests in the emulator (needs Java 21)
 npm run build && npm run preview
 ```
 
@@ -28,7 +31,7 @@ npm run build && npm run preview
 - Desktop: type `etoile` anywhere on the page.
 - Mobile: tap the top-left corner 5 times within 2 seconds.
 
-Log in with the author account. The admin has two tabs:
+Log in with the author e-mail, or, for a friend, with their username (on their sky's link). The admin has two tabs:
 
 - **Ciels**: create a sky (friend's name + link slug), copy its link, rename it, delete it, or open it to add, edit and delete its stars.
   - The slug is the sky's ID and cannot be changed later. To change it, create a new sky.

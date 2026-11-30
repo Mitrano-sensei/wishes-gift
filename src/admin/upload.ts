@@ -14,13 +14,13 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { deleteApp, initializeApp } from 'firebase/app';
-import { createUserWithEmailAndPassword, getAuth, signOut } from 'firebase/auth';
+import { createUserWithEmailAndPassword, getAuth, signOut, type UserCredential } from 'firebase/auth';
 import { splitChunks } from '../lib/chunks';
 import { db, firebaseConfig } from '../lib/firebase';
+import { SLUG_RE } from '../lib/stars';
 import type { Friend, FriendDoc, Sky, SkyDoc, Sound, SoundDoc } from '../lib/types';
 
 export const MAX_SIZE = 10 * 1024 * 1024;
-export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export const USERNAME_RE = /^(?=.{2,20}$)[a-z0-9]+(-[a-z0-9]+)*$/;
 
 export const MIME_BY_EXT: Record<string, string> = {
@@ -54,8 +54,7 @@ export function pickRecordingMime(isSupported: (type: string) => boolean): strin
 type Progress = (done: number, total: number) => void;
 
 /** Writes chunks 0..n-1 one by one (each ~900 KB; a batch could pass the 10 MiB request cap). */
-async function writeChunks(soundId: string, file: File, onProgress: Progress): Promise<number> {
-  const chunks = splitChunks(new Uint8Array(await file.arrayBuffer()));
+async function writeChunks(soundId: string, chunks: Uint8Array[], onProgress: Progress): Promise<void> {
   const total = chunks.length;
   onProgress(0, total);
   for (let i = 0; i < total; i++) {
@@ -63,7 +62,6 @@ async function writeChunks(soundId: string, file: File, onProgress: Progress): P
     await setDoc(doc(db, 'sounds', soundId, 'chunks', String(i)), { data });
     onProgress(i + 1, total);
   }
-  return total;
 }
 
 // ---- Sounds ----
@@ -85,15 +83,24 @@ export async function createSound(
   sky: string | null,
 ): Promise<string> {
   const ref = doc(collection(db, 'sounds'));
-  const chunkCount = await writeChunks(ref.id, file, onProgress);
-  await setDoc(ref, {
-    name,
-    mime: file.type,
-    chunkCount,
-    size: file.size,
-    sky,
-    createdAt: serverTimestamp(),
-  });
+  const chunks = splitChunks(new Uint8Array(await file.arrayBuffer()));
+  try {
+    await writeChunks(ref.id, chunks, onProgress);
+    await setDoc(ref, {
+      name,
+      mime: file.type,
+      chunkCount: chunks.length,
+      size: file.size,
+      sky,
+      createdAt: serverTimestamp(),
+    });
+  } catch (e) {
+    // Remove the chunks already written, or they stay forever with no sound doc. Deleting a missing chunk is a no-op.
+    const batch = writeBatch(db);
+    for (let i = 0; i < chunks.length; i++) batch.delete(doc(db, 'sounds', ref.id, 'chunks', String(i)));
+    await batch.commit().catch(console.error);
+    throw e;
+  }
   return ref.id;
 }
 
@@ -130,11 +137,13 @@ export async function renameSky(slug: string, name: string): Promise<void> {
   await updateDoc(doc(db, 'skies', slug), { name });
 }
 
-/** Stars and sky doc in one batch. Sounds are kept. */
+/** Stars, friend access and sky doc in one batch. Sounds are kept. */
 export async function removeSky(slug: string): Promise<void> {
   const snap = await getDocs(collection(db, 'skies', slug, 'stars'));
   const batch = writeBatch(db);
   for (const d of snap.docs) batch.delete(d.ref);
+  // Otherwise ex-friends keep write access, also to a new sky later created with this slug.
+  for (const f of await listFriends(slug)) batch.delete(doc(db, 'friends', f.id));
   batch.delete(doc(db, 'skies', slug));
   await batch.commit();
 }
@@ -197,9 +206,9 @@ export async function addFriend(slug: string, username: string, password: string
   const second = initializeApp(firebaseConfig, `friends-${Date.now()}`);
   const auth = getAuth(second);
   try {
-    let uid: string;
+    let cred: UserCredential;
     try {
-      uid = (await createUserWithEmailAndPassword(auth, friendEmail(username, slug), password)).user.uid;
+      cred = await createUserWithEmailAndPassword(auth, friendEmail(username, slug), password);
     } catch (e) {
       if ((e as { code?: string }).code === 'auth/email-already-in-use') {
         throw new Error(
@@ -208,8 +217,14 @@ export async function addFriend(slug: string, username: string, password: string
       }
       throw e;
     }
+    try {
+      await setDoc(doc(db, 'friends', cred.user.uid), { sky: slug, username, createdAt: serverTimestamp() });
+    } catch (e) {
+      // Still signed in as the new user here, so it can delete itself and free the username for a retry.
+      await cred.user.delete().catch(console.error);
+      throw e;
+    }
     await signOut(auth);
-    await setDoc(doc(db, 'friends', uid), { sky: slug, username, createdAt: serverTimestamp() });
   } finally {
     await deleteApp(second);
   }

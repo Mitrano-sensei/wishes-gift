@@ -4,12 +4,20 @@ import { joinChunks } from './chunks';
 import { db } from './firebase';
 import type { Sky, SkyDoc, Sound, SoundDoc, Star, StarDoc } from './types';
 
-/** Sky slug from the URL: `<base>/flavie` gives `flavie`. Empty string means no sky. */
+export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** Sky slug from the URL: `<base>/flavie` gives `flavie`. Empty string means no sky (also for malformed paths). */
 export function slugFromUrl(): string {
   const base = import.meta.env.BASE_URL;
   let path = location.pathname;
   if (path.startsWith(base)) path = path.slice(base.length);
-  return decodeURIComponent(path).replace(/^\/+|\/+$/g, '').toLowerCase();
+  let slug: string;
+  try {
+    slug = decodeURIComponent(path).replace(/^\/+|\/+$/g, '').toLowerCase();
+  } catch {
+    return '';
+  }
+  return SLUG_RE.test(slug) ? slug : '';
 }
 
 export function skyUrl(slug: string): string {

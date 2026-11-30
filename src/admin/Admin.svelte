@@ -20,12 +20,7 @@
     renameSky,
   } from './upload';
 
-  let {
-    onclose,
-    onchange,
-    loginMode,
-    slug,
-  }: { onclose: () => void; onchange: () => void; loginMode: 'author' | 'friend'; slug: string } =
+  let { onclose, onchange, slug }: { onclose: () => void; onchange: () => void; slug: string } =
     $props();
 
   let user: User | null | undefined = $state();
@@ -198,7 +193,7 @@
     {#if user === undefined}
       <p aria-busy="true">Chargement…</p>
     {:else if user === null}
-      <Login mode={loginMode} {slug} />
+      <Login {slug} />
     {:else if role === 'friend' && friendSky !== slug}
       <p>Ce compte n'est pas pour ce ciel.</p>
       <button class="secondary" onclick={() => signOut(auth)}>Se déconnecter</button>
@@ -237,8 +232,10 @@
                   <td>{star.title}</td>
                   <td><small>{star.soundId ? (soundName.get(star.soundId) ?? '?') : 'Aucun son'}</small></td>
                   <td class="actions">
-                    <button class="secondary outline" onclick={() => (editing = star)}>Modifier</button>
-                    <button class="contrast outline" onclick={() => deleteStar(star)}>Supprimer</button>
+                    {#if role === 'author' || star.author === friendUser}
+                      <button class="secondary outline" onclick={() => (editing = star)}>Modifier</button>
+                      <button class="contrast outline" onclick={() => deleteStar(star)}>Supprimer</button>
+                    {/if}
                   </td>
                 </tr>
               {/each}
@@ -282,7 +279,7 @@
                 <input bind:value={friendPassword} required minlength="6" autocomplete="new-password" />
               </label>
             </div>
-            <small>L'ami·e se connecte en tapant « ami » sur le lien de ce ciel.</small>
+            <small>L'ami·e ouvre le lien de ce ciel, tape « etoile » (ou touche 5 fois le coin haut-gauche), puis se connecte avec ce nom.</small>
             <button type="submit" aria-busy={addingFriend} disabled={addingFriend}>Ajouter</button>
           </form>
         {/if}
