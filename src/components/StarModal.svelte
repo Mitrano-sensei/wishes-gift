@@ -8,6 +8,22 @@
   let error = $state(false);
   let audio: HTMLAudioElement | undefined = $state();
 
+  function readVolume() {
+    try {
+      const v = parseFloat(localStorage.getItem('volume') ?? '');
+      return v >= 0 && v <= 1 ? v : 1;
+    } catch {
+      return 1;
+    }
+  }
+  let volume = $state(readVolume());
+
+  function saveVolume() {
+    try {
+      localStorage.setItem('volume', String(volume));
+    } catch {}
+  }
+
   async function load() {
     error = false;
     src = '';
@@ -43,7 +59,7 @@
         <p class="status">Impossible de charger l'audio</p>
         <button class="retry" onclick={load}>Réessayer</button>
       {:else if src}
-        <audio bind:this={audio} {src} controls autoplay></audio>
+        <audio bind:this={audio} {src} bind:volume onvolumechange={saveVolume} controls autoplay></audio>
       {:else}
         <p class="status">Chargement…</p>
       {/if}
