@@ -1,5 +1,6 @@
 <script lang="ts">
   import '@picocss/pico/css/pico.conditional.min.css';
+  import { fade, scale } from 'svelte/transition';
   import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
   import { auth } from './auth';
   import { getSky, listStars, skyUrl } from '../lib/stars';
@@ -23,6 +24,9 @@
 
   let { onclose, onchange, slug }: { onclose: () => void; onchange: () => void; slug: string } =
     $props();
+
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ms = (n: number) => (reduced ? 0 : n);
 
   let user: User | null | undefined = $state();
   /** Guessed from `friends/{uid}`; the rules stay the source of truth. */
@@ -186,8 +190,9 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !editing && onclose()} />
 
-<div class="pico admin">
-  <article>
+<div class="pico admin" transition:fade={{ duration: ms(300) }}>
+  <!-- div, not <article>: Pico's card rules would override the .glass look -->
+  <div class="panel glass" in:scale={{ start: 0.92, duration: ms(350) }} out:fade={{ duration: ms(200) }}>
     <header>
       <button class="close-admin" aria-label="Fermer" onclick={onclose}>×</button>
       <strong>Administration</strong>
@@ -353,7 +358,7 @@
         <button class="secondary" onclick={() => signOut(auth)}>Se déconnecter</button>
       </footer>
     {/if}
-  </article>
+  </div>
 </div>
 
 <style>
@@ -363,17 +368,30 @@
     z-index: 30;
     overflow-y: auto;
     padding: 16px;
-    background: rgba(0, 0, 0, 0.75);
+    background: rgba(0, 0, 0, 0.4);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
   }
-  article {
+  .panel {
     max-width: 52rem;
     margin: 0 auto;
+    padding: var(--pico-block-spacing-vertical) var(--pico-block-spacing-horizontal);
   }
   header {
+    margin-bottom: var(--pico-block-spacing-vertical);
     display: flex;
     flex-direction: row-reverse;
     justify-content: space-between;
     align-items: center;
+  }
+  header strong {
+    font-family: 'Playfair Display', Georgia, serif;
+    font-weight: normal;
+    font-size: 1.25rem;
+    color: #ffd27a;
+  }
+  footer {
+    margin-top: var(--pico-block-spacing-vertical);
   }
   .close-admin {
     padding: 0 0.6rem;
