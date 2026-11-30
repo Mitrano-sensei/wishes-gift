@@ -21,7 +21,9 @@
 
   async function refresh() {
     try {
-      missing = !slug || !(await getSky(slug));
+      const doc = slug ? await getSky(slug) : undefined;
+      missing = !doc;
+      sky?.setColors(doc?.colors);
       stars = missing ? [] : await listStars(slug);
       loadError = false;
     } catch (e) {

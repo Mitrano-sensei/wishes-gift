@@ -3,6 +3,8 @@ import type { Timestamp } from 'firebase/firestore';
 /** Shape of a `skies/{slug}` document. The slug is the doc ID. */
 export interface SkyDoc {
   name: string;
+  /** Background gradient, center then edge, as `#rrggbb`. Missing means the default night blue. */
+  colors?: [string, string];
   createdAt: Timestamp;
 }
 

@@ -133,8 +133,8 @@ export async function createSky(slug: string, name: string): Promise<void> {
   });
 }
 
-export async function renameSky(slug: string, name: string): Promise<void> {
-  await updateDoc(doc(db, 'skies', slug), { name });
+export async function updateSky(slug: string, data: Partial<Pick<SkyDoc, 'name' | 'colors'>>): Promise<void> {
+  await updateDoc(doc(db, 'skies', slug), data);
 }
 
 /** Stars, friend access and sky doc in one batch. Sounds are kept. */

@@ -17,8 +17,9 @@
     removeFriend,
     removeSky,
     removeStar,
-    renameSky,
+    updateSky,
   } from './upload';
+  import { skyColors } from '../lib/sky';
 
   let { onclose, onchange, slug }: { onclose: () => void; onchange: () => void; slug: string } =
     $props();
@@ -40,6 +41,7 @@
   let editing: Star | 'new' | undefined = $state();
   let error = $state('');
   let copied = $state('');
+  let colors = $state(skyColors());
 
   let newName = $state('');
   let newSlug = $state('');
@@ -112,7 +114,7 @@
 
   function rename(sky: Sky) {
     const name = prompt('Nouveau nom', sky.name)?.trim();
-    if (name && name !== sky.name) run('Renommage impossible', () => renameSky(sky.id, name));
+    if (name && name !== sky.name) run('Renommage impossible', () => updateSky(sky.id, { name }));
   }
 
   function deleteSky(sky: Sky) {
@@ -135,6 +137,7 @@
 
   async function openSkyPanel(id: string) {
     openSlug = id;
+    colors = skyColors(skies.find((s) => s.id === id)?.colors);
     friends = [];
     try {
       friends = await listFriends(id);
@@ -244,6 +247,15 @@
         {/if}
 
         {#if role === 'author'}
+          <h3>Couleurs</h3>
+          <form onsubmit={(e) => { e.preventDefault(); run('Enregistrement impossible', () => updateSky(openSlug!, { colors: [...colors] })); }}>
+            <div class="grid">
+              <label>Centre <input type="color" bind:value={colors[0]} /></label>
+              <label>Bord <input type="color" bind:value={colors[1]} /></label>
+            </div>
+            <button type="submit">Enregistrer les couleurs</button>
+          </form>
+
           <h3>Amis</h3>
           {#if friends.length === 0}
             <p>Aucun ami pour ce ciel.</p>
