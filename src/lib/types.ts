@@ -13,6 +13,8 @@ export interface StarDoc {
   title: string;
   message: string;
   soundId: string | null;
+  /** Friend username who created it; missing for the author's stars and old stars. */
+  author?: string | null;
   createdAt: Timestamp;
 }
 
@@ -24,7 +26,18 @@ export interface SoundDoc {
   mime: string;
   chunkCount: number;
   size: number;
+  /** Sky whose star form or friend created it; null for the author's library. Missing on old sounds. */
+  sky?: string | null;
   createdAt: Timestamp;
 }
 
 export type Sound = SoundDoc & { id: string };
+
+/** Shape of a `friends/{uid}` document: gives that Auth user write access to one sky. */
+export interface FriendDoc {
+  sky: string;
+  username: string;
+  createdAt: Timestamp;
+}
+
+export type Friend = FriendDoc & { id: string };

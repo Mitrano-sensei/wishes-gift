@@ -14,9 +14,12 @@
   let entered = $state(false);
   let stars: Star[] = $state([]);
   let current: Star | undefined = $state();
-  let AdminComp: Component<{ onclose: () => void; onchange: () => void }> | undefined =
-    $state();
+  type LoginMode = 'author' | 'friend';
+  let AdminComp:
+    | Component<{ onclose: () => void; onchange: () => void; loginMode: LoginMode; slug: string }>
+    | undefined = $state();
   let adminOpen = $state(false);
+  let loginMode: LoginMode = $state('author');
   let loadError = $state(false);
 
   async function refresh() {
@@ -52,8 +55,9 @@
     if (!adminOpen) sky?.resume();
   }
 
-  async function openAdmin() {
+  async function openAdmin(mode: LoginMode) {
     if (adminOpen) return;
+    loginMode = mode;
     AdminComp ??= (await import('./admin/Admin.svelte')).default;
     adminOpen = true;
     sky?.pause();
@@ -67,7 +71,10 @@
   onMount(() => {
     sky = createSky(canvas, { onStarClick: openStar });
     refresh();
-    const stopSecret = watchSecret(openAdmin);
+    const stopSecret = watchSecret({
+      etoile: () => openAdmin('author'),
+      ami: () => openAdmin('friend'),
+    });
     return () => {
       stopSecret();
       sky?.destroy();
@@ -92,5 +99,5 @@
 {/if}
 
 {#if adminOpen && AdminComp}
-  <AdminComp onclose={closeAdmin} onchange={refresh} />
+  <AdminComp onclose={closeAdmin} onchange={refresh} {loginMode} {slug} />
 {/if}

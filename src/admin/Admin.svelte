@@ -2,23 +2,41 @@
   import '@picocss/pico/css/pico.conditional.min.css';
   import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
   import { auth } from './auth';
-  import { listStars, skyUrl } from '../lib/stars';
-  import type { Sky, Sound, Star } from '../lib/types';
+  import { getSky, listStars, skyUrl } from '../lib/stars';
+  import type { Friend, Sky, Sound, Star } from '../lib/types';
   import Login from './Login.svelte';
   import SoundList from './SoundList.svelte';
   import StarForm from './StarForm.svelte';
   import {
+    addFriend,
     createSky,
+    getFriend,
+    listFriends,
     listSkies,
     listSounds,
+    removeFriend,
     removeSky,
     removeStar,
     renameSky,
   } from './upload';
 
-  let { onclose, onchange }: { onclose: () => void; onchange: () => void } = $props();
+  let {
+    onclose,
+    onchange,
+    loginMode,
+    slug,
+  }: { onclose: () => void; onchange: () => void; loginMode: 'author' | 'friend'; slug: string } =
+    $props();
 
   let user: User | null | undefined = $state();
+  /** Guessed from `friends/{uid}`; the rules stay the source of truth. */
+  let role: 'author' | 'friend' | undefined = $state();
+  let friendSky = $state('');
+  let friendUser = $state('');
+  let friends: Friend[] = $state([]);
+  let friendName = $state('');
+  let friendPassword = $state('');
+  let addingFriend = $state(false);
   let tab: 'skies' | 'sounds' = $state('skies');
   let skies: Sky[] = $state([]);
   let starsBySky: Record<string, Star[]> = $state({});
@@ -55,7 +73,15 @@
   async function refresh() {
     error = '';
     try {
-      [skies, sounds] = await Promise.all([listSkies(), listSounds()]);
+      if (role === 'friend') {
+        const [sky, list] = await Promise.all([getSky(friendSky), listSounds(friendSky)]);
+        skies = sky ? [sky] : [];
+        sounds = list;
+        openSlug = friendSky;
+      } else {
+        [skies, sounds] = await Promise.all([listSkies(), listSounds()]);
+        if (openSlug) friends = await listFriends(openSlug);
+      }
       const lists = await Promise.all(skies.map((s) => listStars(s.id)));
       starsBySky = Object.fromEntries(skies.map((s, i) => [s.id, lists[i]]));
     } catch (e) {
@@ -112,15 +138,50 @@
     setTimeout(() => copied === slug && (copied = ''), 1500);
   }
 
+  async function openSkyPanel(id: string) {
+    openSlug = id;
+    friends = [];
+    try {
+      friends = await listFriends(id);
+    } catch (e) {
+      error = `Erreur de chargement : ${(e as Error).message}`;
+    }
+  }
+
+  async function addFriendSubmit(e: SubmitEvent) {
+    e.preventDefault();
+    addingFriend = true;
+    await run('Ajout impossible', () => addFriend(openSlug!, friendName.trim(), friendPassword));
+    addingFriend = false;
+    if (!error) friendName = friendPassword = '';
+  }
+
+  function deleteFriend(f: Friend) {
+    if (!confirm(`Retirer l'accès de « ${f.username} » ?`)) return;
+    run('Retrait impossible', () => removeFriend(f.id));
+  }
+
   async function saved() {
     editing = undefined;
     await changed();
   }
 
   $effect(() =>
-    onAuthStateChanged(auth, (u) => {
+    onAuthStateChanged(auth, async (u) => {
+      role = undefined;
+      if (u) {
+        try {
+          const friend = await getFriend(u.uid);
+          friendSky = friend?.sky ?? '';
+          friendUser = friend?.username ?? '';
+          role = friend ? 'friend' : 'author';
+        } catch (e) {
+          error = `Erreur de chargement : ${(e as Error).message}`;
+          role = 'author';
+        }
+      }
       user = u;
-      if (u) refresh();
+      if (u && (role === 'author' || friendSky === slug)) refresh();
     }),
   );
 </script>
@@ -137,12 +198,17 @@
     {#if user === undefined}
       <p aria-busy="true">Chargement…</p>
     {:else if user === null}
-      <Login />
+      <Login mode={loginMode} {slug} />
+    {:else if role === 'friend' && friendSky !== slug}
+      <p>Ce compte n'est pas pour ce ciel.</p>
+      <button class="secondary" onclick={() => signOut(auth)}>Se déconnecter</button>
     {:else if editing && openSlug}
       <StarForm
         slug={openSlug}
         star={editing === 'new' ? undefined : editing}
         {sounds}
+        soundSky={openSlug}
+        author={role === 'friend' ? friendUser : null}
         onsaved={saved}
         oncancel={() => (editing = undefined)}
       />
@@ -154,9 +220,11 @@
       {#if error}<p class="pico-color-red-500">{error}</p>{/if}
 
       {#if tab === 'sounds'}
-        <SoundList {sounds} {usage} onchange={changed} />
+        <SoundList {sounds} {usage} sky={role === 'friend' ? friendSky : null} onchange={changed} />
       {:else if openSky}
-        <button class="secondary outline" onclick={() => (openSlug = undefined)}>← Ciels</button>
+        {#if role === 'author'}
+          <button class="secondary outline" onclick={() => (openSlug = undefined)}>← Ciels</button>
+        {/if}
         <h3>{openSky.name} <small>/{openSky.id}</small></h3>
         <button onclick={() => (editing = 'new')}>Nouvelle étoile</button>
         {#if !starsBySky[openSky.id]?.length}
@@ -177,6 +245,49 @@
             </tbody>
           </table>
         {/if}
+
+        {#if role === 'author'}
+          <h3>Amis</h3>
+          {#if friends.length === 0}
+            <p>Aucun ami pour ce ciel.</p>
+          {:else}
+            <table>
+              <tbody>
+                {#each friends as f (f.id)}
+                  <tr>
+                    <td>{f.username}</td>
+                    <td class="actions">
+                      <button class="contrast outline" onclick={() => deleteFriend(f)}>Retirer</button>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+          <form onsubmit={addFriendSubmit}>
+            <div class="grid">
+              <label>
+                Nom d'utilisateur
+                <input
+                  bind:value={friendName}
+                  required
+                  minlength="2"
+                  maxlength="20"
+                  pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                  autocomplete="off"
+                />
+              </label>
+              <label>
+                Mot de passe
+                <input bind:value={friendPassword} required minlength="6" autocomplete="new-password" />
+              </label>
+            </div>
+            <small>L'ami·e se connecte en tapant « ami » sur le lien de ce ciel.</small>
+            <button type="submit" aria-busy={addingFriend} disabled={addingFriend}>Ajouter</button>
+          </form>
+        {/if}
+      {:else if role === 'friend'}
+        <p>Ce ciel n'existe plus.</p>
       {:else}
         {#if skies.length === 0}
           <p>Aucun ciel pour l'instant.</p>
@@ -187,7 +298,7 @@
                 <tr>
                   <td>{sky.name}<br /><small>/{sky.id} · {starsBySky[sky.id]?.length ?? 0} étoile(s)</small></td>
                   <td class="actions">
-                    <button onclick={() => (openSlug = sky.id)}>Ouvrir</button>
+                    <button onclick={() => openSkyPanel(sky.id)}>Ouvrir</button>
                     <button class="secondary outline" onclick={() => copy(sky.id)}>
                       {copied === sky.id ? 'Copié !' : 'Copier le lien'}
                     </button>

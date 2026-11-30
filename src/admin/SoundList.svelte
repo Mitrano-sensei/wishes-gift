@@ -1,13 +1,20 @@
 <script lang="ts">
   import { forgetAudio } from '../lib/stars';
   import type { Sound } from '../lib/types';
-  import { MAX_SIZE, createSound, removeSound } from './upload';
+  import { checkAudio, createSound, removeSound } from './upload';
 
   let {
     sounds,
     usage,
+    sky,
     onchange,
-  }: { sounds: Sound[]; usage: Map<string, number>; onchange: () => void } = $props();
+  }: {
+    sounds: Sound[];
+    usage: Map<string, number>;
+    /** Stored on new sounds: the friend's sky, or null for the author's library. */
+    sky: string | null;
+    onchange: () => void;
+  } = $props();
 
   let name = $state('');
   let files: FileList | undefined = $state();
@@ -19,35 +26,20 @@
 
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} Mo`;
 
-  const MIME_BY_EXT: Record<string, string> = {
-    mp3: 'audio/mpeg',
-    m4a: 'audio/mp4',
-    ogg: 'audio/ogg',
-    webm: 'audio/webm',
-  };
-
-  /** Some browsers give an empty type for .m4a; fall back to the extension. */
-  function audioFile(f: File): File | undefined {
-    if (f.type.startsWith('audio/')) return f;
-    const type = MIME_BY_EXT[f.name.split('.').pop()?.toLowerCase() ?? ''];
-    return type ? new File([f], f.name, { type }) : undefined;
-  }
-
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     error = '';
     const picked = files?.[0];
-    const file = picked && audioFile(picked);
     if (!picked) return void (error = 'Choisissez un fichier audio.');
-    if (!file) return void (error = 'Le fichier doit être un audio (mp3, m4a, ogg, webm).');
-    if (file.size > MAX_SIZE) return void (error = 'Le fichier dépasse 10 Mo.');
+    const file = checkAudio(picked);
+    if (typeof file === 'string') return void (error = file);
 
     busy = true;
     try {
       await createSound(name.trim(), file, (d, t) => {
         done = d;
         total = t;
-      });
+      }, sky);
       name = '';
       if (input) input.value = '';
       files = undefined;

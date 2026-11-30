@@ -56,6 +56,11 @@ canvas {
   font-weight: normal;
   color: #ffd27a;
 }
+.modal .author {
+  margin: -0.75rem 0 1rem;
+  font-size: 0.8rem;
+  opacity: 0.6;
+}
 .modal .message {
   line-height: 1.6;
   overflow-wrap: anywhere;

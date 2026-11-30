@@ -4,20 +4,53 @@ service cloud.firestore {
     function isAuthor() {
       return request.auth != null && request.auth.uid == 'T5NMsRr53Od9DJQAbsFRXwYuHtW2';
     }
+    function friendPath() {
+      return /databases/$(db)/documents/friends/$(request.auth.uid);
+    }
+    function isFriend() {
+      return request.auth != null && exists(friendPath());
+    }
+    function friendSky() {
+      return get(friendPath()).data.sky;
+    }
+    function isFriendOf(sky) {
+      return isFriend() && friendSky() == sky;
+    }
+
+    match /friends/{uid} {
+      allow get: if isAuthor() || (request.auth != null && request.auth.uid == uid);
+      allow list, write: if isAuthor();
+    }
     match /skies/{sky} {
       allow get: if true;
       allow list, write: if isAuthor();
       match /stars/{id} {
         allow read: if true;
+        allow delete: if isAuthor() || isFriendOf(sky);
         allow write: if isAuthor();
+        // Friends sign new stars with their own username and cannot change a star's author.
+        allow create: if isFriendOf(sky)
+          && request.resource.data.get('author', null) == get(friendPath()).data.username;
+        allow update: if isFriendOf(sky)
+          && request.resource.data.get('author', null) == resource.data.get('author', null);
       }
     }
     match /sounds/{id} {
       allow get: if true;
-      allow list, write: if isAuthor();
+      // Friends must query with where('sky', '==', <their sky>).
+      allow list: if isAuthor() || (isFriend() && resource.data.sky == friendSky());
+      allow create: if isAuthor() || (isFriend() && request.resource.data.sky == friendSky());
+      allow update: if isAuthor();
+      allow delete: if isAuthor() || (isFriend() && resource.data.sky == friendSky());
       match /chunks/{i} {
         allow read: if true;
         allow write: if isAuthor();
+        // Chunks are written before their sound doc, so a friend may create chunks only for a sound that does not exist yet.
+        allow create: if isFriend()
+          && !exists(/databases/$(db)/documents/sounds/$(id));
+        // get() reads the state before the batch, so the sound doc still exists during removeSound.
+        allow delete: if isFriend()
+          && get(/databases/$(db)/documents/sounds/$(id)).data.sky == friendSky();
       }
     }
   }

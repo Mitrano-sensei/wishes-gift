@@ -36,6 +36,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="star-title">
     <button class="close" onclick={close} aria-label="Fermer">×</button>
     <h2 id="star-title">{star.title}</h2>
+    {#if star.author}<p class="author">par : {star.author}</p>{/if}
     <div class="message">{@html sanitize(star.message)}</div>
     {#if star.soundId}
       {#if error}
