@@ -19,7 +19,20 @@ export interface StarDoc {
   soundId: string | null;
   /** Friend username who created it; missing for the author's stars and old stars. */
   author?: string | null;
+  /** Missing on old stars, null when removed. */
+  image?: StarImage | null;
   createdAt: Timestamp;
+}
+
+/** Metadata on the star; bytes live in `skies/{slug}/stars/{id}/image/0`. */
+export interface StarImage {
+  /** 'image/webp', 'image/jpeg' or 'image/gif'. */
+  mime: string;
+  /** After resize; lets the modal reserve space before the bytes arrive. */
+  width: number;
+  height: number;
+  /** Typed by the author; '' falls back to the star title. */
+  alt: string;
 }
 
 export type Star = StarDoc & { id: string };

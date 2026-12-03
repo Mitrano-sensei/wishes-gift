@@ -12,13 +12,14 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { createUserWithEmailAndPassword, getAuth, signOut, type UserCredential } from 'firebase/auth';
 import { splitChunks } from '../lib/chunks';
 import { db, firebaseConfig } from '../lib/firebase';
 import { SLUG_RE } from '../lib/stars';
-import type { Friend, FriendDoc, Sky, SkyDoc, Sound, SoundDoc } from '../lib/types';
+import type { Friend, FriendDoc, Sky, SkyDoc, Sound, SoundDoc, Star, StarDoc, StarImage } from '../lib/types';
 
 export const MAX_SIZE = 10 * 1024 * 1024;
 export const USERNAME_RE = /^(?=.{2,20}$)[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -137,11 +138,14 @@ export async function updateSky(slug: string, data: Partial<Pick<SkyDoc, 'name' 
   await updateDoc(doc(db, 'skies', slug), data);
 }
 
-/** Stars, friend access and sky doc in one batch. Sounds are kept. */
+/** Stars, their images, friend access and sky doc in one batch. Sounds are kept. */
 export async function removeSky(slug: string): Promise<void> {
   const snap = await getDocs(collection(db, 'skies', slug, 'stars'));
   const batch = writeBatch(db);
-  for (const d of snap.docs) batch.delete(d.ref);
+  for (const d of snap.docs) {
+    batch.delete(d.ref);
+    if ((d.data() as StarDoc).image) batch.delete(imageRef(slug, d.id));
+  }
   // Otherwise ex-friends keep write access, also to a new sky later created with this slug.
   for (const f of await listFriends(slug)) batch.delete(doc(db, 'friends', f.id));
   batch.delete(doc(db, 'skies', slug));
@@ -150,20 +154,43 @@ export async function removeSky(slug: string): Promise<void> {
 
 // ---- Stars ----
 
+/**
+ * Image change for createStar/updateStar: `undefined` leaves it as is, `null` removes it,
+ * otherwise `meta` is stored on the star and `blob`, when given, replaces the bytes.
+ */
+export type ImageChange = { meta: StarImage; blob?: Blob } | null | undefined;
+
+const imageRef = (slug: string, id: string) => doc(db, 'skies', slug, 'stars', id, 'image', '0');
+
+/** Queues the image doc write in the star's batch, so star and image never get out of sync. */
+async function writeImage(batch: WriteBatch, slug: string, id: string, image: ImageChange): Promise<void> {
+  if (image === null) batch.delete(imageRef(slug, id));
+  else if (image?.blob) {
+    const data = Bytes.fromUint8Array(new Uint8Array(await image.blob.arrayBuffer()));
+    batch.set(imageRef(slug, id), { data });
+  }
+}
+
 export async function createStar(
   slug: string,
   title: string,
   message: string,
   soundId: string | null,
   author: string | null,
+  image: ImageChange,
 ): Promise<void> {
-  await setDoc(doc(collection(db, 'skies', slug, 'stars')), {
+  const ref = doc(collection(db, 'skies', slug, 'stars'));
+  const batch = writeBatch(db);
+  batch.set(ref, {
     title,
     message,
     soundId,
     author,
+    image: image?.meta ?? null,
     createdAt: serverTimestamp(),
   });
+  if (image) await writeImage(batch, slug, ref.id, image);
+  await batch.commit();
 }
 
 export async function updateStar(
@@ -172,12 +199,22 @@ export async function updateStar(
   title: string,
   message: string,
   soundId: string | null,
+  image: ImageChange,
 ): Promise<void> {
-  await updateDoc(doc(db, 'skies', slug, 'stars', id), { title, message, soundId });
+  const batch = writeBatch(db);
+  const data: Partial<StarDoc> = { title, message, soundId };
+  if (image !== undefined) data.image = image?.meta ?? null;
+  batch.update(doc(db, 'skies', slug, 'stars', id), data);
+  await writeImage(batch, slug, id, image);
+  await batch.commit();
 }
 
-export async function removeStar(slug: string, id: string): Promise<void> {
-  await deleteDoc(doc(db, 'skies', slug, 'stars', id));
+/** Star and its image doc in one batch. */
+export async function removeStar(slug: string, star: Star): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'skies', slug, 'stars', star.id));
+  if (star.image) batch.delete(imageRef(slug, star.id));
+  await batch.commit();
 }
 
 // ---- Friends ----

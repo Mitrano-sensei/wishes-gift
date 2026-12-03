@@ -5,7 +5,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, test } from 'vitest';
 
 const AUTHOR = 'T5NMsRr53Od9DJQAbsFRXwYuHtW2'; // must match isAuthor() in firestore.rules
@@ -33,6 +33,10 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('firestore.rules', () => {
       await setDoc(doc(db, 'skies/a/stars/byPaul'), { title: 't', author: 'paul' });
       await setDoc(doc(db, 'skies/a/stars/byMarie'), { title: 't', author: 'marie' });
       await setDoc(doc(db, 'skies/b/stars/s'), { title: 't', author: null });
+      await setDoc(doc(db, 'skies/a/stars/byMarie/image/0'), { data: 1 });
+      await setDoc(doc(db, 'skies/a/stars/byPaul/image/0'), { data: 1 });
+      await setDoc(doc(db, 'skies/a/stars/byAuthor/image/0'), { data: 1 });
+      await setDoc(doc(db, 'skies/b/stars/s/image/0'), { data: 1 });
       await setDoc(doc(db, 'sounds/b1'), { sky: 'b' });
       await setDoc(doc(db, 'sounds/b1/chunks/0'), { data: 1 });
       await setDoc(doc(db, 'sounds/orphan/chunks/0'), { data: 1 });
@@ -75,6 +79,50 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('firestore.rules', () => {
     const db = as('marie');
     await assertSucceeds(deleteDoc(doc(db, 'sounds/orphan/chunks/0')));
     await assertFails(deleteDoc(doc(db, 'sounds/b1/chunks/0')));
+  });
+
+  test('a friend creates a star and its image in one batch in their own sky', async () => {
+    const db = as('marie');
+    const ok = writeBatch(db);
+    ok.set(doc(db, 'skies/a/stars/n1'), { title: 't', author: 'marie' });
+    ok.set(doc(db, 'skies/a/stars/n1/image/0'), { data: 1 });
+    await assertSucceeds(ok.commit());
+    const forged = writeBatch(db);
+    forged.set(doc(db, 'skies/a/stars/n2'), { title: 't', author: 'paul' });
+    forged.set(doc(db, 'skies/a/stars/n2/image/0'), { data: 1 });
+    await assertFails(forged.commit());
+  });
+
+  test('a friend sets and deletes the image of their own star only', async () => {
+    const db = as('marie');
+    await assertSucceeds(setDoc(doc(db, 'skies/a/stars/byMarie/image/0'), { data: 2 }));
+    await assertSucceeds(deleteDoc(doc(db, 'skies/a/stars/byMarie/image/0')));
+    for (const path of ['skies/a/stars/byPaul/image/0', 'skies/a/stars/byAuthor/image/0', 'skies/b/stars/s/image/0']) {
+      await assertFails(setDoc(doc(db, path), { data: 2 }));
+      await assertFails(deleteDoc(doc(db, path)));
+    }
+  });
+
+  test('a friend deletes their star and its image in one batch', async () => {
+    const db = as('marie');
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'skies/a/stars/byMarie'));
+    batch.delete(doc(db, 'skies/a/stars/byMarie/image/0'));
+    await assertSucceeds(batch.commit());
+  });
+
+  test('an ex-friend cannot touch images', async () => {
+    await env.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), 'friends/marie')));
+    const db = as('marie');
+    await assertFails(setDoc(doc(db, 'skies/a/stars/byMarie/image/0'), { data: 2 }));
+    await assertFails(deleteDoc(doc(db, 'skies/a/stars/byMarie/image/0')));
+  });
+
+  test('anyone reads images; a stranger cannot write one; the author can', async () => {
+    await assertSucceeds(getDoc(doc(env.unauthenticatedContext().firestore(), 'skies/a/stars/byPaul/image/0')));
+    await assertFails(setDoc(doc(as('stranger'), 'skies/a/stars/byPaul/image/0'), { data: 2 }));
+    await assertSucceeds(setDoc(doc(as(AUTHOR), 'skies/b/stars/s/image/0'), { data: 2 }));
+    await assertSucceeds(deleteDoc(doc(as(AUTHOR), 'skies/a/stars/byPaul/image/0')));
   });
 
   test('the author writes anywhere; a stranger nowhere', async () => {

@@ -187,7 +187,7 @@
 {/if}
 
 {#if current}
-  <StarModal star={current} onclose={closeStar} />
+  <StarModal {slug} star={current} onclose={closeStar} />
 {/if}
 
 {#if adminOpen && AdminComp}

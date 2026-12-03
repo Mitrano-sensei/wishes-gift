@@ -62,6 +62,27 @@ export function forgetAudio(id: string): void {
   audioCache.delete(id);
 }
 
+const imageCache = new Map<string, string>();
+
+/** Fetch a star's image doc and return an object URL cached per star. */
+export async function loadImage(slug: string, star: Star): Promise<string> {
+  const cached = imageCache.get(star.id);
+  if (cached) return cached;
+  if (!star.image) throw new Error('pas d’image');
+  const snap = await getDoc(doc(db, 'skies', slug, 'stars', star.id, 'image', '0'));
+  if (!snap.exists()) throw new Error('image introuvable');
+  const bytes = (snap.data().data as Bytes).toUint8Array();
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: star.image.mime }));
+  imageCache.set(star.id, url);
+  return url;
+}
+
+export function forgetImage(starId: string): void {
+  const url = imageCache.get(starId);
+  if (url) URL.revokeObjectURL(url);
+  imageCache.delete(starId);
+}
+
 const OPENED_KEY = 'ciel-opened';
 
 export function getOpened(): Set<string> {

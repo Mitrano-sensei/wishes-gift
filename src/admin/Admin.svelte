@@ -3,7 +3,7 @@
   import { fade, scale } from 'svelte/transition';
   import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
   import { auth } from './auth';
-  import { getSky, listStars, skyUrl } from '../lib/stars';
+  import { forgetImage, getSky, listStars, skyUrl } from '../lib/stars';
   import type { Friend, Sky, Sound, Star } from '../lib/types';
   import Login from './Login.svelte';
   import SoundList from './SoundList.svelte';
@@ -131,7 +131,7 @@
 
   function deleteStar(star: Star) {
     if (!confirm(`Supprimer « ${star.title} » ?`)) return;
-    run('Suppression impossible', () => removeStar(openSlug!, star.id));
+    run('Suppression impossible', () => removeStar(openSlug!, star));
   }
 
   async function copy(slug: string) {
@@ -165,6 +165,7 @@
   }
 
   async function saved() {
+    if (editing && editing !== 'new') forgetImage(editing.id);
     editing = undefined;
     await changed();
   }
@@ -239,7 +240,7 @@
               {#each starsBySky[openSky.id] as star (star.id)}
                 <tr>
                   <td>{star.title}</td>
-                  <td><small>{star.soundId ? (soundName.get(star.soundId) ?? '?') : 'Aucun son'}</small></td>
+                  <td><small>{star.soundId ? (soundName.get(star.soundId) ?? '?') : 'Aucun son'}{#if star.image} · Image{/if}</small></td>
                   <td class="actions">
                     {#if role === 'author' || star.author === friendUser}
                       <button class="secondary outline" onclick={() => (editing = star)}>Modifier</button>

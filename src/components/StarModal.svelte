@@ -1,10 +1,12 @@
 <script lang="ts">
   import { fade, scale } from 'svelte/transition';
   import { sanitize } from '../lib/richtext';
-  import { getSound, loadAudio } from '../lib/stars';
+  import { getSound, loadAudio, loadImage } from '../lib/stars';
   import type { Star } from '../lib/types';
 
-  let { star, onclose }: { star: Star; onclose: () => void } = $props();
+  let { slug, star, onclose }: { slug: string; star: Star; onclose: () => void } = $props();
+  let imgSrc = $state('');
+  let imgError = $state(false);
   let src = $state('');
   let error = $state(false);
   let audio: HTMLAudioElement | undefined = $state();
@@ -54,6 +56,17 @@
     }
   }
 
+  async function loadImg() {
+    imgError = false;
+    imgSrc = '';
+    try {
+      imgSrc = await loadImage(slug, star);
+    } catch (e) {
+      console.error(e);
+      imgError = true;
+    }
+  }
+
   function close() {
     audio?.pause();
     onclose();
@@ -61,6 +74,7 @@
 
   $effect(() => {
     if (star.soundId) load();
+    if (star.image) loadImg();
   });
 </script>
 
@@ -84,6 +98,21 @@
     <div class="content">
       <h2 id="star-title">{star.title}</h2>
       {#if star.author}<p class="author">par : {star.author}</p>{/if}
+      {#if star.image}
+        {#if imgError}
+          <p class="status">Impossible de charger l'image</p>
+          <button class="retry" onclick={loadImg}>Réessayer</button>
+        {:else}
+          <img
+            class="star-image"
+            class:loading={!imgSrc}
+            src={imgSrc || undefined}
+            width={star.image.width}
+            height={star.image.height}
+            alt={imgSrc ? star.image.alt || star.title : ''}
+          />
+        {/if}
+      {/if}
       <div class="message">{@html sanitize(star.message)}</div>
       {#if star.soundId}
         {#if error}

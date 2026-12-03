@@ -22,7 +22,8 @@ Firebase config comes from `.env` (`VITE_FIREBASE_*`, see `.env.example`). CI (`
 - `src/App.svelte`: public sky view. Loads `skies/{slug}` and its stars, renders via `src/lib/sky.ts` (canvas), opens `components/StarModal.svelte`. Opened stars are remembered in `localStorage`.
 - Hidden admin entry: `src/lib/secret.ts` (`watchSecret`) — typing `etoile`, or 5 taps in the top-left corner within 2 s. Admin lives in `src/admin/` (`Admin.svelte` tabs Ciels/Sons, `StarForm`, `RichEditor` (Quill), `Recorder`, `SoundList`).
 - `src/admin/upload.ts`: all Firestore writes (skies, stars, sounds, friends). Friends are created as Auth users via a secondary Firebase app, with a hidden email derived from username + slug; `friends/{uid}` grants write access to one sky.
-- Data model in `src/lib/types.ts`: `skies/{slug}/stars/{id}`, `sounds/{id}` + `sounds/{id}/chunks/{i}`, `friends/{uid}`. The slug is the doc ID and is immutable.
+- Data model in `src/lib/types.ts`: `skies/{slug}/stars/{id}` + `skies/{slug}/stars/{id}/image/0`, `sounds/{id}` + `sounds/{id}/chunks/{i}`, `friends/{uid}`. The slug is the doc ID and is immutable.
+- Star images: one per star, compressed in the browser (`src/admin/image.ts`: max 1600 px, WebP/JPEG, under 900 KB; small GIFs kept as-is) into one `{ data: Bytes }` doc. Metadata (`StarImage`) sits on the star; star and image are written and deleted in one `writeBatch`, and the bytes load only when the star opens.
 - Audio is stored in Firestore as 900 KB `Bytes` chunks (`src/lib/chunks.ts`), max 10 MB. Chunks are written before the sound doc, so a half-done upload is never visible; `createSound` cleans up chunks on failure.
 - Star messages are HTML, sanitized with DOMPurify on render (`src/lib/richtext.ts`, also holds `FONTS`; fonts are loaded in `index.html`).
 

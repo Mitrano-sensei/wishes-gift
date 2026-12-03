@@ -35,6 +35,19 @@ service cloud.firestore {
         allow update: if isFriendOf(sky)
           && resource.data.get('author', null) == get(friendPath()).data.username
           && request.resource.data.get('author', null) == resource.data.get('author', null);
+        // One image per star, written and deleted in the same batch as the star.
+        match /image/{i} {
+          allow read: if true;
+          allow write: if isAuthor();
+          // getAfter: in a create batch the star doc does not exist yet before the write.
+          allow create, update: if isFriendOf(sky)
+            && getAfter(/databases/$(db)/documents/skies/$(sky)/stars/$(id)).data.get('author', null)
+              == get(friendPath()).data.username;
+          // get: in removeStar the star is deleted in the same batch; get() sees it before the batch.
+          allow delete: if isFriendOf(sky)
+            && get(/databases/$(db)/documents/skies/$(sky)/stars/$(id)).data.get('author', null)
+              == get(friendPath()).data.username;
+        }
       }
     }
     match /sounds/{id} {

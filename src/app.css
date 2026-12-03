@@ -117,6 +117,19 @@ canvas {
   font-size: 0.8rem;
   opacity: 0.6;
 }
+.modal .star-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 50vh;
+  margin: 0 auto 1rem;
+  object-fit: contain;
+  border-radius: 10px;
+}
+/* Placeholder keeps the reserved box visible while the bytes load. */
+.modal .star-image.loading {
+  background: rgba(255, 255, 255, 0.06);
+}
 .modal .message {
   font-family: 'Lora', Georgia, serif;
   line-height: 1.6;
