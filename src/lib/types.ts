@@ -17,7 +17,7 @@ export interface StarDoc {
   title: string;
   message: string;
   soundId: string | null;
-  /** Friend username who created it; missing for the author's stars and old stars. */
+  /** Friend username who created it; missing for the author's stars and old stars (shown as "Mitra"). */
   author?: string | null;
   /** Missing on old stars, null when removed. */
   image?: StarImage | null;
