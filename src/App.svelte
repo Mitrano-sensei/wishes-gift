@@ -159,7 +159,7 @@
   });
 </script>
 
-<canvas bind:this={canvas} aria-label="Ciel étoilé"></canvas>
+<canvas bind:this={canvas} aria-label="Wishes"></canvas>
 
 {#if loadError}
   <p class="load-error" role="alert">Le ciel n'a pas pu se charger, rechargez la page.</p>

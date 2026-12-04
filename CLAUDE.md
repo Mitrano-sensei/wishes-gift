@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-"Ciel étoilé": a static Svelte 5 + TypeScript site (Vite) on GitHub Pages, backed by Firebase Spark (Firestore + Email/Password Auth). Each friend gets a sky at `/<slug>`: a canvas of roaming stars; clicking one shows a rich-text message and plays optional audio. UI text is French.
+"Wishes": a static Svelte 5 + TypeScript site (Vite) on GitHub Pages, backed by Firebase Spark (Firestore + Email/Password Auth). Each friend gets a sky at `/<slug>`: a canvas of roaming stars; clicking one shows a rich-text message and plays optional audio. UI text is French.
 
 ## Commands
 

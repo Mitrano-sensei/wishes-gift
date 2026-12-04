@@ -97,7 +97,7 @@
     <button class="close" onclick={close} aria-label="Fermer">×</button>
     <div class="content">
       <h2 id="star-title">{star.title}</h2>
-      <p class="author">par : {star.author || 'Mitra'}</p>
+      <p class="author">par : {(star.author || 'Mitra').replace(/^./, (c) => c.toUpperCase())}</p>
       {#if star.image}
         {#if imgError}
           <p class="status">Impossible de charger l'image</p>
