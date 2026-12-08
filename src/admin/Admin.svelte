@@ -3,8 +3,10 @@
   import { fade, scale } from 'svelte/transition';
   import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
   import { auth } from './auth';
-  import { forgetImage, getSky, listStars, skyUrl } from '../lib/stars';
-  import type { Friend, Sky, Sound, Star } from '../lib/types';
+  import { forgetImage, getSky, listConstellations, listStars, skyUrl } from '../lib/stars';
+  import type { Constellation, Friend, Sky, Sound, Star } from '../lib/types';
+  import { DEFAULT_CONSTELLATION_COLOR, HEX_RE, eligibleStars } from '../lib/constellations';
+  import ConstellationForm from './ConstellationForm.svelte';
   import Login from './Login.svelte';
   import SoundList from './SoundList.svelte';
   import StarForm from './StarForm.svelte';
@@ -15,6 +17,7 @@
     listFriends,
     listSkies,
     listSounds,
+    removeConstellation,
     removeFriend,
     removeSky,
     removeStar,
@@ -40,9 +43,11 @@
   let tab: 'skies' | 'sounds' = $state('skies');
   let skies: Sky[] = $state([]);
   let starsBySky: Record<string, Star[]> = $state({});
+  let constellationsBySky: Record<string, Constellation[]> = $state({});
   let sounds: Sound[] = $state([]);
   let openSlug: string | undefined = $state();
   let editing: Star | 'new' | undefined = $state();
+  let editingConstellation: Constellation | 'new' | undefined = $state();
   let error = $state('');
   let copied = $state('');
   let colors = $state(skyColors());
@@ -62,6 +67,11 @@
   });
   let soundName = $derived(new Map(sounds.map((s) => [s.id, s.name])));
   let openSky = $derived(skies.find((s) => s.id === openSlug));
+  let me = $derived(role === 'friend' ? friendUser : null);
+  // Enough free stars for a new constellation?
+  let canGroup = $derived(
+    !!openSlug && eligibleStars(starsBySky[openSlug] ?? [], constellationsBySky[openSlug] ?? [], me).length >= 2,
+  );
 
   const toSlug = (name: string) =>
     name
@@ -84,8 +94,12 @@
         [skies, sounds] = await Promise.all([listSkies(), listSounds()]);
         if (openSlug) friends = await listFriends(openSlug);
       }
-      const lists = await Promise.all(skies.map((s) => listStars(s.id)));
+      const [lists, groups] = await Promise.all([
+        Promise.all(skies.map((s) => listStars(s.id))),
+        Promise.all(skies.map((s) => listConstellations(s.id))),
+      ]);
       starsBySky = Object.fromEntries(skies.map((s, i) => [s.id, lists[i]]));
+      constellationsBySky = Object.fromEntries(skies.map((s, i) => [s.id, groups[i]]));
     } catch (e) {
       error = `Erreur de chargement : ${(e as Error).message}`;
     }
@@ -132,6 +146,16 @@
   function deleteStar(star: Star) {
     if (!confirm(`Supprimer « ${star.title} » ?`)) return;
     run('Suppression impossible', () => removeStar(openSlug!, star));
+  }
+
+  function deleteConstellation(c: Constellation) {
+    if (!confirm(`Supprimer la constellation « ${c.name || 'Sans nom'} » ? Ses étoiles sont gardées.`)) return;
+    run('Suppression impossible', () => removeConstellation(openSlug!, c.id));
+  }
+
+  async function constellationSaved() {
+    editingConstellation = undefined;
+    await changed();
   }
 
   async function copy(slug: string) {
@@ -190,7 +214,7 @@
   );
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && !editing && onclose()} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !editing && !editingConstellation && onclose()} />
 
 <div class="pico admin" transition:fade={{ duration: ms(300) }}>
   <!-- div, not <article>: Pico's card rules would override the .glass look -->
@@ -216,6 +240,18 @@
         author={role === 'friend' ? friendUser : null}
         onsaved={saved}
         oncancel={() => (editing = undefined)}
+      />
+    {:else if editingConstellation && openSlug}
+      {@const c = editingConstellation === 'new' ? undefined : editingConstellation}
+      <ConstellationForm
+        slug={openSlug}
+        constellation={c}
+        stars={starsBySky[openSlug] ?? []}
+        others={(constellationsBySky[openSlug] ?? []).filter((o) => o.id !== c?.id)}
+        author={me}
+        colors={skyColors(openSky?.colors)}
+        onsaved={constellationSaved}
+        oncancel={() => (editingConstellation = undefined)}
       />
     {:else}
       <div role="group">
@@ -245,6 +281,32 @@
                     {#if role === 'author' || star.author === friendUser}
                       <button class="secondary outline" onclick={() => (editing = star)}>Modifier</button>
                       <button class="contrast outline" onclick={() => deleteStar(star)}>Supprimer</button>
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+
+        <h3>Constellations</h3>
+        <button onclick={() => (editingConstellation = 'new')} disabled={!canGroup}>Nouvelle constellation</button>
+        {#if !canGroup}<p><small>Il faut au moins deux étoiles libres.</small></p>{/if}
+        {#if constellationsBySky[openSky.id]?.length}
+          {@const ids = new Set((starsBySky[openSky.id] ?? []).map((s) => s.id))}
+          <table>
+            <tbody>
+              {#each constellationsBySky[openSky.id] as c (c.id)}
+                <tr>
+                  <td>
+                    <span class="swatch" style:background={HEX_RE.test(c.color) ? c.color : DEFAULT_CONSTELLATION_COLOR}></span>
+                    {#if c.name}{c.name}{:else}<em>Sans nom</em>{/if}
+                  </td>
+                  <td><small>{c.stars.filter((s) => ids.has(s.id)).length} étoile(s)</small></td>
+                  <td class="actions">
+                    {#if role === 'author' || c.author === friendUser}
+                      <button class="secondary outline" onclick={() => (editingConstellation = c)}>Modifier</button>
+                      <button class="contrast outline" onclick={() => deleteConstellation(c)}>Supprimer</button>
                     {/if}
                   </td>
                 </tr>
@@ -422,5 +484,13 @@
   }
   .actions button {
     padding: 0.3rem 0.7rem;
+  }
+  .swatch {
+    display: inline-block;
+    width: 0.9em;
+    height: 0.9em;
+    margin-right: 0.4em;
+    border-radius: 50%;
+    vertical-align: -0.1em;
   }
 </style>

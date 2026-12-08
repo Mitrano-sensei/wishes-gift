@@ -37,6 +37,9 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('firestore.rules', () => {
       await setDoc(doc(db, 'skies/a/stars/byPaul/image/0'), { data: 1 });
       await setDoc(doc(db, 'skies/a/stars/byAuthor/image/0'), { data: 1 });
       await setDoc(doc(db, 'skies/b/stars/s/image/0'), { data: 1 });
+      await setDoc(doc(db, 'skies/a/constellations/byMarie'), { name: '', author: 'marie' });
+      await setDoc(doc(db, 'skies/a/constellations/byAuthor'), { name: '', author: null });
+      await setDoc(doc(db, 'skies/b/constellations/c'), { name: '', author: null });
       await setDoc(doc(db, 'sounds/b1'), { sky: 'b' });
       await setDoc(doc(db, 'sounds/b1/chunks/0'), { data: 1 });
       await setDoc(doc(db, 'sounds/orphan/chunks/0'), { data: 1 });
@@ -123,6 +126,43 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('firestore.rules', () => {
     await assertFails(setDoc(doc(as('stranger'), 'skies/a/stars/byPaul/image/0'), { data: 2 }));
     await assertSucceeds(setDoc(doc(as(AUTHOR), 'skies/b/stars/s/image/0'), { data: 2 }));
     await assertSucceeds(deleteDoc(doc(as(AUTHOR), 'skies/a/stars/byPaul/image/0')));
+  });
+
+  test('a friend signs new constellations with their own username, in their own sky only', async () => {
+    const db = as('marie');
+    await assertSucceeds(setDoc(doc(db, 'skies/a/constellations/n1'), { name: '', author: 'marie' }));
+    await assertFails(setDoc(doc(db, 'skies/a/constellations/n2'), { name: '', author: 'paul' }));
+    await assertFails(setDoc(doc(db, 'skies/a/constellations/n3'), { name: '', author: null }));
+    await assertFails(setDoc(doc(db, 'skies/b/constellations/n4'), { name: '', author: 'marie' }));
+  });
+
+  test('a friend edits or deletes only their own constellations, and cannot change the author', async () => {
+    const db = as('marie');
+    await assertSucceeds(updateDoc(doc(db, 'skies/a/constellations/byMarie'), { name: 'x' }));
+    await assertFails(updateDoc(doc(db, 'skies/a/constellations/byMarie'), { author: 'paul' }));
+    await assertFails(updateDoc(doc(db, 'skies/a/constellations/byMarie'), { author: null }));
+    await assertFails(updateDoc(doc(db, 'skies/a/constellations/byAuthor'), { name: 'x' }));
+    await assertFails(deleteDoc(doc(db, 'skies/a/constellations/byAuthor')));
+    await assertFails(updateDoc(doc(db, 'skies/b/constellations/c'), { name: 'x' }));
+    await assertFails(deleteDoc(doc(db, 'skies/b/constellations/c')));
+    await assertSucceeds(deleteDoc(doc(db, 'skies/a/constellations/byMarie')));
+  });
+
+  test('an ex-friend cannot touch constellations', async () => {
+    await env.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), 'friends/marie')));
+    const db = as('marie');
+    await assertFails(setDoc(doc(db, 'skies/a/constellations/n1'), { name: '', author: 'marie' }));
+    await assertFails(updateDoc(doc(db, 'skies/a/constellations/byMarie'), { name: 'x' }));
+    await assertFails(deleteDoc(doc(db, 'skies/a/constellations/byMarie')));
+  });
+
+  test('anyone reads constellations; a stranger cannot write one; the author can', async () => {
+    await assertSucceeds(getDoc(doc(env.unauthenticatedContext().firestore(), 'skies/a/constellations/byMarie')));
+    await assertFails(setDoc(doc(as('stranger'), 'skies/a/constellations/n1'), { name: '', author: null }));
+    await assertFails(deleteDoc(doc(as('stranger'), 'skies/a/constellations/byAuthor')));
+    await assertSucceeds(updateDoc(doc(as(AUTHOR), 'skies/a/constellations/byMarie'), { name: 'x' }));
+    await assertSucceeds(setDoc(doc(as(AUTHOR), 'skies/b/constellations/n1'), { name: '', author: null }));
+    await assertSucceeds(deleteDoc(doc(as(AUTHOR), 'skies/b/constellations/c')));
   });
 
   test('the author writes anywhere; a stranger nowhere', async () => {

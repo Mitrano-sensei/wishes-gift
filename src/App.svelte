@@ -1,11 +1,22 @@
 <script lang="ts">
   import { onMount, type Component } from 'svelte';
+  import { fade } from 'svelte/transition';
   import Intro from './components/Intro.svelte';
   import StarModal from './components/StarModal.svelte';
+  import { resolveConstellations, type ResolvedConstellation } from './lib/constellations';
   import { createSky, type SkyCanvas } from './lib/sky';
-  import { getOpened, getSky, getSound, listStars, loadAudio, saveOpened, slugFromUrl } from './lib/stars';
+  import {
+    getOpened,
+    getSky,
+    getSound,
+    listConstellations,
+    listStars,
+    loadAudio,
+    saveOpened,
+    slugFromUrl,
+  } from './lib/stars';
   import { watchSecret } from './lib/secret';
-  import type { Star } from './lib/types';
+  import type { Constellation, Star } from './lib/types';
 
   let canvas: HTMLCanvasElement;
   let sky: SkyCanvas | undefined;
@@ -19,6 +30,11 @@
   let adminOpen = $state(false);
   let loadError = $state(false);
   let skyName = $state('');
+  /** Constellation the sky is zoomed on. */
+  let focused: ResolvedConstellation | null = $state(null);
+
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ms = (n: number) => (reduced ? 0 : n);
 
   const AMBIENT = 0.25;
   const DUCKED = 0.05;
@@ -92,13 +108,20 @@
   }
 
   async function refresh() {
+    let docs: Constellation[] = [];
     try {
       const doc = slug ? await getSky(slug) : undefined;
       missing = !doc;
       skyName = doc?.name ?? '';
       loadAmbient(doc?.ambientSoundId ?? null);
       sky?.setColors(doc?.colors);
-      stars = missing ? [] : await listStars(slug);
+      [stars, docs] = missing
+        ? [[], []]
+        : await Promise.all([
+            listStars(slug),
+            // The sky works without its constellations.
+            listConstellations(slug).catch((e) => (console.error(e), [])),
+          ]);
       loadError = false;
     } catch (e) {
       console.error(e);
@@ -110,7 +133,7 @@
     const order = [...opened];
     const rank = (id: string) => (opened.has(id) ? order.indexOf(id) : order.length);
     const list = stars.map((s) => ({ id: s.id, opened: opened.has(s.id) }));
-    sky?.setMessageStars(list.sort((a, b) => rank(a.id) - rank(b.id)));
+    sky?.setMessageStars(list.sort((a, b) => rank(a.id) - rank(b.id)), resolveConstellations(stars, docs));
   }
 
   function enter() {
@@ -147,7 +170,7 @@
   }
 
   onMount(() => {
-    sky = createSky(canvas, { onStarClick: openStar });
+    sky = createSky(canvas, { onStarClick: openStar, onFocus: (c) => (focused = c) });
     sky.resume(); // stars already drift, dimmed, behind the intro
     refresh();
     const stopSecret = watchSecret({ etoile: openAdmin });
@@ -159,7 +182,20 @@
   });
 </script>
 
+<svelte:window onkeydown={(e) => e.key === 'Escape' && focused && !current && !adminOpen && sky?.unfocus()} />
+
 <canvas bind:this={canvas} aria-label="Wishes"></canvas>
+
+{#if focused && entered}
+  <div class="focus-bar" transition:fade={{ duration: ms(400) }}>
+    {#if focused.name}<p class="focus-name">{focused.name}</p>{/if}
+    <button class="back" onclick={() => sky?.unfocus()} aria-label="Revenir au ciel">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <path d="M19 12H5M11 6l-6 6 6 6" stroke="currentColor" stroke-width="1.6" fill="none" />
+      </svg>
+    </button>
+  </div>
+{/if}
 
 {#if loadError}
   <p class="load-error" role="alert">Le ciel n'a pas pu se charger, rechargez la page.</p>

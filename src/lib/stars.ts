@@ -2,7 +2,7 @@ import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/fires
 import type { Bytes } from 'firebase/firestore';
 import { joinChunks } from './chunks';
 import { db } from './firebase';
-import type { Sky, SkyDoc, Sound, SoundDoc, Star, StarDoc } from './types';
+import type { Constellation, ConstellationDoc, Sky, SkyDoc, Sound, SoundDoc, Star, StarDoc } from './types';
 
 export const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -32,6 +32,11 @@ export async function getSky(slug: string): Promise<Sky | undefined> {
 export async function listStars(slug: string): Promise<Star[]> {
   const snap = await getDocs(query(collection(db, 'skies', slug, 'stars'), orderBy('createdAt')));
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as StarDoc) }));
+}
+
+export async function listConstellations(slug: string): Promise<Constellation[]> {
+  const snap = await getDocs(query(collection(db, 'skies', slug, 'constellations'), orderBy('createdAt')));
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as ConstellationDoc) }));
 }
 
 export async function getSound(id: string): Promise<Sound> {

@@ -19,7 +19,18 @@ import { createUserWithEmailAndPassword, getAuth, signOut, type UserCredential }
 import { splitChunks } from '../lib/chunks';
 import { db, firebaseConfig } from '../lib/firebase';
 import { SLUG_RE } from '../lib/stars';
-import type { Friend, FriendDoc, Sky, SkyDoc, Sound, SoundDoc, Star, StarDoc, StarImage } from '../lib/types';
+import type {
+  ConstellationDoc,
+  Friend,
+  FriendDoc,
+  Sky,
+  SkyDoc,
+  Sound,
+  SoundDoc,
+  Star,
+  StarDoc,
+  StarImage,
+} from '../lib/types';
 
 export const MAX_SIZE = 10 * 1024 * 1024;
 export const USERNAME_RE = /^(?=.{2,20}$)[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -138,14 +149,18 @@ export async function updateSky(slug: string, data: Partial<Pick<SkyDoc, 'name' 
   await updateDoc(doc(db, 'skies', slug), data);
 }
 
-/** Stars, their images, friend access and sky doc in one batch. Sounds are kept. */
+/** Stars, their images, constellations, friend access and sky doc in one batch. Sounds are kept. */
 export async function removeSky(slug: string): Promise<void> {
-  const snap = await getDocs(collection(db, 'skies', slug, 'stars'));
+  const [snap, constellations] = await Promise.all([
+    getDocs(collection(db, 'skies', slug, 'stars')),
+    getDocs(collection(db, 'skies', slug, 'constellations')),
+  ]);
   const batch = writeBatch(db);
   for (const d of snap.docs) {
     batch.delete(d.ref);
     if ((d.data() as StarDoc).image) batch.delete(imageRef(slug, d.id));
   }
+  for (const d of constellations.docs) batch.delete(d.ref);
   // Otherwise ex-friends keep write access, also to a new sky later created with this slug.
   for (const f of await listFriends(slug)) batch.delete(doc(db, 'friends', f.id));
   batch.delete(doc(db, 'skies', slug));
@@ -215,6 +230,26 @@ export async function removeStar(slug: string, star: Star): Promise<void> {
   batch.delete(doc(db, 'skies', slug, 'stars', star.id));
   if (star.image) batch.delete(imageRef(slug, star.id));
   await batch.commit();
+}
+
+// ---- Constellations ----
+
+type ConstellationData = Pick<ConstellationDoc, 'name' | 'color' | 'stars' | 'links'>;
+
+/** Creates when `id` is undefined. An update never sends `author`: the rules require it unchanged. */
+export async function saveConstellation(
+  slug: string,
+  id: string | undefined,
+  data: ConstellationData,
+  author: string | null,
+): Promise<void> {
+  if (id) await updateDoc(doc(db, 'skies', slug, 'constellations', id), data);
+  else await setDoc(doc(collection(db, 'skies', slug, 'constellations')), { ...data, author, createdAt: serverTimestamp() });
+}
+
+/** Its stars are untouched: they become free stars. */
+export async function removeConstellation(slug: string, id: string): Promise<void> {
+  await deleteDoc(doc(db, 'skies', slug, 'constellations', id));
 }
 
 // ---- Friends ----

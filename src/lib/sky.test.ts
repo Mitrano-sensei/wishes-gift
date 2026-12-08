@@ -19,17 +19,33 @@ function setup(reduced: boolean) {
   const makeCanvas = () => Object.assign(new EventTarget(), { style: {}, getContext: () => ctx });
   vi.stubGlobal('window', win);
   vi.stubGlobal('document', { createElement: makeCanvas });
-  vi.stubGlobal('requestAnimationFrame', () => 1);
+  let frame: FrameRequestCallback | undefined;
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => ((frame = cb), 1));
   vi.stubGlobal('cancelAnimationFrame', () => {});
   const canvas = makeCanvas();
   const onStarClick = vi.fn();
-  const sky = createSky(canvas as unknown as HTMLCanvasElement, { onStarClick });
+  const onFocus = vi.fn();
+  const sky = createSky(canvas as unknown as HTMLCanvasElement, { onStarClick, onFocus });
   sky.setMessageStars([{ id: 'a', opened: false }]);
   sky.resume();
-  const click = () =>
-    canvas.dispatchEvent(Object.assign(new Event('pointerdown'), { clientX: 400, clientY: 300, pointerType: 'mouse' }));
-  return { sky, onStarClick, click, strokes };
+  const click = (clientX = 400, clientY = 300) =>
+    canvas.dispatchEvent(Object.assign(new Event('pointerdown'), { clientX, clientY, pointerType: 'mouse' }));
+  // Runs n animation frames, 50 ms apart.
+  const frames = (n: number) => {
+    const t0 = performance.now();
+    for (let i = 1; i <= n; i++) frame?.(t0 + i * 50);
+  };
+  return { sky, onStarClick, onFocus, click, frames, strokes };
 }
+
+// In the sky its center is the screen center (Math.random is 0.5): a at (400, 300), b at (415, 300).
+const orion = {
+  id: 'c',
+  name: 'Orion',
+  rgb: '1, 2, 3',
+  stars: [{ id: 'a', x: 0.5, y: 0.5 }, { id: 'b', x: 0.6, y: 0.5 }],
+  links: [{ a: 'a', b: 'b' }],
+};
 
 afterEach(() => {
   vi.useRealTimers();
@@ -78,5 +94,38 @@ test('opened stars are chained by a faint gold line', () => {
   expect(strokes).not.toContain(chainLine);
   sky.setMessageStars([{ id: 'a', opened: true }, { id: 'b', opened: true }]);
   expect(strokes).toContain(chainLine);
+  sky.destroy();
+});
+
+test('a click on a constellation zooms on it, then a click on its star opens it', () => {
+  const { sky, onStarClick, onFocus, click, frames } = setup(false);
+  sky.setMessageStars([{ id: 'a', opened: false }, { id: 'b', opened: false }], [orion]);
+  click();
+  expect(onFocus).toHaveBeenCalledWith(orion);
+  expect(onStarClick).not.toHaveBeenCalled();
+  frames(20); // past the 900 ms zoom
+  // Zoomed: side 0.7 * 600 = 420 around (400, 300 + 0.04 * 600), so b is at (442, 324).
+  click(442, 324);
+  vi.advanceTimersByTime(250);
+  expect(onStarClick).toHaveBeenCalledWith('b');
+  sky.destroy();
+});
+
+test('a click on empty sky while zoomed leaves the zoom', () => {
+  const { sky, onFocus, click } = setup(true);
+  sky.setMessageStars([{ id: 'a', opened: false }, { id: 'b', opened: false }], [orion]);
+  click();
+  expect(onFocus).toHaveBeenLastCalledWith(orion);
+  click(10, 10);
+  expect(onFocus).toHaveBeenLastCalledWith(null);
+  sky.destroy();
+});
+
+test('constellation stars stay out of the gold chain and links, and link in their own color', () => {
+  const { sky, strokes } = setup(false);
+  sky.pause();
+  sky.setMessageStars([{ id: 'a', opened: true }, { id: 'b', opened: true }], [orion]);
+  expect(strokes.some((s) => String(s).startsWith('rgba(255, 210, 122'))).toBe(false);
+  expect(strokes.some((s) => String(s).startsWith('rgba(1, 2, 3, '))).toBe(true);
   sky.destroy();
 });

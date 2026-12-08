@@ -31,7 +31,8 @@ canvas {
 }
 
 /* Ambient music toggle, bottom-right: the top-left corner is the secret admin tap zone. */
-.mute {
+.mute,
+.back {
   position: fixed;
   right: 12px;
   bottom: 12px;
@@ -49,8 +50,35 @@ canvas {
   z-index: 5;
 }
 .mute:hover,
-.mute:focus-visible {
+.mute:focus-visible,
+.back:hover,
+.back:focus-visible {
   opacity: 1;
+}
+
+/* Zoomed constellation: name on top, back button top-right (top-left is the secret admin tap zone). */
+.focus-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 12px 64px;
+  z-index: 5;
+  pointer-events: none; /* a click on empty sky still reaches the canvas, and leaves the zoom */
+}
+.focus-name {
+  margin: 0;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 1.6rem;
+  line-height: 2.75rem;
+  text-align: center;
+  color: #ffd27a;
+  overflow-wrap: anywhere;
+}
+.back {
+  top: 12px;
+  bottom: auto;
+  pointer-events: auto;
 }
 
 .backdrop {

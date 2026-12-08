@@ -16,6 +16,9 @@ service cloud.firestore {
     function isFriendOf(sky) {
       return isFriend() && friendSky() == sky;
     }
+    function signedByMe(data) {
+      return data.get('author', null) == get(friendPath()).data.username;
+    }
 
     match /friends/{uid} {
       allow get: if isAuthor() || (request.auth != null && request.auth.uid == uid);
@@ -28,12 +31,9 @@ service cloud.firestore {
         allow read: if true;
         allow write: if isAuthor();
         // Friends sign new stars with their own username, and may edit or delete only their own stars.
-        allow create: if isFriendOf(sky)
-          && request.resource.data.get('author', null) == get(friendPath()).data.username;
-        allow delete: if isFriendOf(sky)
-          && resource.data.get('author', null) == get(friendPath()).data.username;
-        allow update: if isFriendOf(sky)
-          && resource.data.get('author', null) == get(friendPath()).data.username
+        allow create: if isFriendOf(sky) && signedByMe(request.resource.data);
+        allow delete: if isFriendOf(sky) && signedByMe(resource.data);
+        allow update: if isFriendOf(sky) && signedByMe(resource.data)
           && request.resource.data.get('author', null) == resource.data.get('author', null);
         // One image per star, written and deleted in the same batch as the star.
         match /image/{i} {
@@ -41,13 +41,20 @@ service cloud.firestore {
           allow write: if isAuthor();
           // getAfter: in a create batch the star doc does not exist yet before the write.
           allow create, update: if isFriendOf(sky)
-            && getAfter(/databases/$(db)/documents/skies/$(sky)/stars/$(id)).data.get('author', null)
-              == get(friendPath()).data.username;
+            && signedByMe(getAfter(/databases/$(db)/documents/skies/$(sky)/stars/$(id)).data);
           // get: in removeStar the star is deleted in the same batch; get() sees it before the batch.
           allow delete: if isFriendOf(sky)
-            && get(/databases/$(db)/documents/skies/$(sky)/stars/$(id)).data.get('author', null)
-              == get(friendPath()).data.username;
+            && signedByMe(get(/databases/$(db)/documents/skies/$(sky)/stars/$(id)).data);
         }
+      }
+      match /constellations/{id} {
+        allow read: if true;
+        allow write: if isAuthor();
+        // Same signing rule as stars. Which stars it holds is checked when the sky is drawn.
+        allow create: if isFriendOf(sky) && signedByMe(request.resource.data);
+        allow delete: if isFriendOf(sky) && signedByMe(resource.data);
+        allow update: if isFriendOf(sky) && signedByMe(resource.data)
+          && request.resource.data.get('author', null) == resource.data.get('author', null);
       }
     }
     match /sounds/{id} {

@@ -58,3 +58,20 @@ export interface FriendDoc {
 }
 
 export type Friend = FriendDoc & { id: string };
+
+/** Shape of a `skies/{slug}/constellations/{id}` document. Which stars it may hold is checked on render (`resolveConstellations`). */
+export interface ConstellationDoc {
+  /** '' means no name. */
+  name: string;
+  /** Line color, '#rrggbb'. */
+  color: string;
+  /** Friend username who created it; null for the author. Same meaning as on StarDoc. */
+  author: string | null;
+  /** Layout in a unit square: x and y in [0, 1]. Order is irrelevant. */
+  stars: { id: string; x: number; y: number }[];
+  /** Undirected links between star IDs. Objects, because Firestore forbids nested arrays. */
+  links: { a: string; b: string }[];
+  createdAt: Timestamp;
+}
+
+export type Constellation = ConstellationDoc & { id: string };
