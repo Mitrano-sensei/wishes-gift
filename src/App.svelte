@@ -32,6 +32,22 @@
   let skyName = $state('');
   /** Constellation the sky is zoomed on. */
   let focused: ResolvedConstellation | null = $state(null);
+  /** The sky is larger than the screen; the drag hint shows once per visit. */
+  let pannable = $state(false);
+  let hintDone = $state(false);
+  const showHint = $derived(entered && pannable && !hintDone);
+
+  // The hint leaves after 5 s or on the first touch.
+  $effect(() => {
+    if (!showHint) return;
+    const done = () => (hintDone = true);
+    const timer = setTimeout(done, 5000);
+    window.addEventListener('pointerdown', done);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', done);
+    };
+  });
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ms = (n: number) => (reduced ? 0 : n);
@@ -170,7 +186,11 @@
   }
 
   onMount(() => {
-    sky = createSky(canvas, { onStarClick: openStar, onFocus: (c) => (focused = c) });
+    sky = createSky(canvas, {
+      onStarClick: openStar,
+      onFocus: (c) => (focused = c),
+      onPannable: (p) => (pannable = p),
+    });
     sky.resume(); // stars already drift, dimmed, behind the intro
     refresh();
     const stopSecret = watchSecret({ etoile: openAdmin });
@@ -195,6 +215,10 @@
       </svg>
     </button>
   </div>
+{/if}
+
+{#if showHint}
+  <p class="hint" transition:fade={{ duration: ms(600) }}>Glisse pour explorer le ciel</p>
 {/if}
 
 {#if loadError}

@@ -81,6 +81,23 @@ canvas {
   pointer-events: auto;
 }
 
+/* Drag hint, bottom center, level with the mute button and clear of it. */
+.hint {
+  position: fixed;
+  bottom: 12px;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 0 64px;
+  font-family: 'Playfair Display', Georgia, serif;
+  line-height: 2.75rem;
+  text-align: center;
+  color: #ffd27a;
+  opacity: 0.8;
+  pointer-events: none;
+  z-index: 5;
+}
+
 .backdrop {
   position: fixed;
   inset: 0;

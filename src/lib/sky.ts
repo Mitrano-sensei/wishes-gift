@@ -21,11 +21,14 @@ export interface SkyStar {
 /** A constellation drawn as one rigid shape. */
 interface Group {
   c: ResolvedConstellation;
-  /** Center, px. Bounces off the screen edges instead of wrapping, so the shape never splits. */
+  /** Center in the world, px. Bounces off the world edges instead of wrapping, so the shape never splits. */
   x: number;
   y: number;
   vx: number;
   vy: number;
+  /** Center on screen, set by place(): the world center seen through the pan, eased to the middle when focused. */
+  vcx: number;
+  vcy: number;
   members: { s: SkyStar; x: number; y: number }[]; // x, y in [0, 1]
   links: { a: SkyStar; b: SkyStar; glow: number }[]; // glow 0..1, toward 1 once both ends are opened
 }
@@ -59,12 +62,21 @@ const RING_MS = 400;
 const RING_RADIUS = 60;
 const CLICK_DELAY = 250; // ms, so the ring shows before the modal opens
 const CHAIN_FADE_MS = 1000;
+const CHAIN_SHOW = 8; // gold segments visible, the oldest fading out
 const CHAIN_MAX = 0.4; // of min(w, h): longer segments are skipped, they cross the screen after a wrap
 const GROUP_SIZE = 0.25; // of min(w, h): side of a constellation's unit square in the sky
+const GROUP_MIN = 150; // px: floor for that side, so phones do not shrink constellations to a dot
+const GROUP_MAX = 0.4; // of min(w, h): cap on the floor, for very small screens
 const ZOOM_SIZE = 0.7; // same, when focused
 const FOCUS_DY = 0.04; // of h: focused constellation sits a bit low, under the name and back button
 const FOCUS_MS = 900;
 const GROUP_PAD = 16; // px around a constellation's stars that still counts as a click on it
+const REF_AREA = 1280 * 800; // screen the star sizes and link distances were tuned on
+const MIN_SCALE = 0.65; // smallest star/link scale, for phones
+const AREA_PER_ITEM = 14000; // px² of sky per free message star (~118 px apart); tune by eye
+const GROUP_ITEMS = 4; // a constellation counts as this many items
+const MAX_WORLD = 3; // world side at most 3× the screen side
+const TAP_SLOP = 8; // px a press may move and still count as a tap
 export const DEFAULT_COLORS: [string, string] = ['#0b1030', '#000000'];
 
 /** Validated sky colors: the doc is public data, and a bad value would make addColorStop throw. */
@@ -72,6 +84,29 @@ export function skyColors(c?: unknown): [string, string] {
   return Array.isArray(c) && c.length === 2 && c.every((x) => typeof x === 'string' && HEX_RE.test(x))
     ? [c[0], c[1]]
     : [...DEFAULT_COLORS];
+}
+
+const mod = (v: number, m: number) => ((v % m) + m) % m;
+
+/** Side in px of a constellation's unit square in the sky. */
+export function groupSide(w: number, h: number): number {
+  const m = Math.min(w, h);
+  return Math.max(GROUP_SIZE * m, Math.min(GROUP_MIN, GROUP_MAX * m));
+}
+
+/** World scale factor: 1 when everything fits on one screen. */
+export function worldScale(items: number, w: number, h: number): number {
+  return Math.min(MAX_WORLD, Math.max(1, Math.sqrt((items * AREA_PER_ITEM) / (w * h))));
+}
+
+/**
+ * Maps a world coordinate to a view coordinate in [-m, size - m).
+ * m = min(margin, size - view), so the visible [0, view] always lies inside the range:
+ * with size === view (no world), m = 0 and this is today's plain wrap.
+ */
+export function toView(v: number, pan: number, size: number, view: number, margin: number): number {
+  const m = Math.min(margin, size - view);
+  return mod(v - pan + m, size) - m;
 }
 
 const BG_REBUILD = 5; // s between background rebuilds, nebulae move < 1 px meanwhile
@@ -90,10 +125,13 @@ export function createSky(
   {
     onStarClick,
     onFocus,
+    onPannable,
   }: {
     onStarClick: (id: string) => void;
     /** Called with the constellation when zooming in, and with null when the zoom-out starts. */
     onFocus?: (c: ResolvedConstellation | null) => void;
+    /** Called when the sky starts or stops being larger than the screen, so it can be dragged. */
+    onPannable?: (pannable: boolean) => void;
   },
 ): SkyCanvas {
   const ctx = canvas.getContext('2d')!;
@@ -101,6 +139,20 @@ export function createSky(
   const speedScale = reduced ? 0.25 : 1;
   let w = 0;
   let h = 0;
+  // Star size and link distance factor: 1 on a large screen, down to MIN_SCALE on a phone.
+  let scale = 1;
+  // World: the torus message stars and constellations live in. Same as the screen unless they need more room.
+  let W = 0;
+  let H = 0;
+  // World point at the screen's top-left.
+  let panX = 0;
+  let panY = 0;
+  let pannable = false;
+  // How far past the left/top edge a world star still maps to a negative view coordinate, see toView.
+  let margin = 0;
+  // A press is a tap until it moves more than TAP_SLOP px, then a drag. x, y: where the pan has caught up
+  // to, so the press point until it becomes a drag.
+  let press: { x: number; y: number; id: number; moved: boolean } | null = null;
   let stars: SkyStar[] = [];
   let raf = 0;
   let running = false;
@@ -131,22 +183,24 @@ export function createSky(
 
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
   const ease = (p: number) => p * p * (3 - 2 * p);
-  const mod = (v: number, m: number) => ((v % m) + m) % m;
   const colorOf = (s: SkyStar) => (s.kind === 'message' && s.opened ? GOLD : s.tint);
-  // Draw position: fillers shift with the pointer, more when far. Stored x/y never change.
-  // The camera applies to all but the focused constellation, whose stars place() puts in x/y directly.
+  const viewX = (x: number) => toView(x, panX, W, w, margin);
+  const viewY = (y: number) => toView(y, panY, H, h, margin);
+  // Draw position. Constellation stars hold theirs in x/y (place()); free message stars map from the world;
+  // fillers live in a screen-sized torus that pans less when far, and shift with the pointer, more when far.
+  // The camera applies to all but the focused constellation: the rest spreads away, wrapped in its own torus.
   // Other constellations stay one block (offset from their center), so they never wrap apart.
   const sx = (s: SkyStar) => {
-    const x = s.x + px * (1 - s.z) * PARALLAX;
+    const x = (s.group ? s.x : s.kind === 'filler' ? mod(s.x - panX * s.z, w) : viewX(s.x)) + px * (1 - s.z) * PARALLAX;
     if (!cam || s.group === cam.g) return x;
-    const o = s.group ? s.group.x : x;
-    return mod(cam.x + (o - cam.fx) * cam.k, w) + (x - o) * cam.k;
+    const o = s.group ? s.group.vcx : x;
+    return toView(cam.x + (o - cam.fx) * cam.k, 0, s.kind === 'filler' ? w : W, w, margin) + (x - o) * cam.k;
   };
   const sy = (s: SkyStar) => {
-    const y = s.y + py * (1 - s.z) * PARALLAX;
+    const y = (s.group ? s.y : s.kind === 'filler' ? mod(s.y - panY * s.z, h) : viewY(s.y)) + py * (1 - s.z) * PARALLAX;
     if (!cam || s.group === cam.g) return y;
-    const o = s.group ? s.group.y : y;
-    return mod(cam.y + (o - cam.fy) * cam.k, h) + (y - o) * cam.k;
+    const o = s.group ? s.group.vcy : y;
+    return toView(cam.y + (o - cam.fy) * cam.k, 0, s.kind === 'filler' ? h : H, h, margin) + (y - o) * cam.k;
   };
 
   function makeStar(kind: SkyStar['kind'], id?: string, opened = false): SkyStar {
@@ -155,8 +209,8 @@ export function createSky(
     const angle = rand(0, Math.PI * 2);
     const roll = Math.random();
     return {
-      x: rand(0, w),
-      y: rand(0, h),
+      x: rand(0, kind === 'message' ? W : w),
+      y: rand(0, kind === 'message' ? H : h),
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
       // Fillers keep at least half their size so far ones stay visible.
@@ -205,11 +259,11 @@ export function createSky(
     }
   }
 
-  function wrap(o: { x: number; y: number }) {
-    if (o.x < 0) o.x += w;
-    else if (o.x > w) o.x -= w;
-    if (o.y < 0) o.y += h;
-    else if (o.y > h) o.y -= h;
+  function wrap(o: { x: number; y: number }, ww: number, hh: number) {
+    if (o.x < 0) o.x += ww;
+    else if (o.x > ww) o.x -= ww;
+    if (o.y < 0) o.y += hh;
+    else if (o.y > hh) o.y -= hh;
   }
 
   function resize() {
@@ -218,27 +272,55 @@ export function createSky(
     const prevH = h || window.innerHeight;
     w = window.innerWidth;
     h = window.innerHeight;
+    scale = Math.min(1, Math.max(MIN_SCALE, Math.sqrt((w * h) / REF_AREA)));
+    margin = Math.max(MSG_LINK * scale, groupSide(w, h) / 2 + GROUP_PAD);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     canvas.style.width = `${w}px`;
     canvas.style.height = `${h}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    for (const s of [...stars, ...nebulae, ...groups]) {
+    for (const s of [...stars.filter((s) => s.kind === 'filler'), ...nebulae]) {
       s.x = (s.x / prevW) * w;
       s.y = (s.y / prevH) * h;
     }
+    fitWorld();
     if (!nebulae.length) nebulae = ['150, 90, 220', '60, 180, 170', '150, 90, 220'].map(makeNebula);
-    // ~120 fillers on a 1280×800 screen, scaled by area.
-    const target = Math.max(40, Math.min(220, Math.round((w * h) / 8500)));
+    fitFillers();
+    buildBg();
+    if (!running) draw(last);
+  }
+
+  // World size from what it must hold. Message stars and constellations keep their place proportionally.
+  function fitWorld() {
+    const free = stars.filter((s) => s.kind === 'message' && !s.group);
+    const f = worldScale(free.length + GROUP_ITEMS * groups.length, w, h);
+    const prevW = W || w * f;
+    const prevH = H || h * f;
+    W = w * f;
+    H = h * f;
+    for (const o of [...free, ...groups]) {
+      o.x = (o.x / prevW) * W;
+      o.y = (o.y / prevH) * H;
+    }
+    // A sky that fits does not pan: a turned screen torus would let a constellation straddle its edge.
+    panX = f > 1 ? (panX / prevW) * W : 0;
+    panY = f > 1 ? (panY / prevH) * H : 0;
+    if (pannable === f > 1) return;
+    pannable = f > 1;
+    onPannable?.(pannable);
+  }
+
+  // ~120 fillers on a 1280×800 screen, scaled by area, minus the message stars expected on one screen.
+  function fitFillers() {
     const fillers = stars.filter((s) => s.kind === 'filler');
+    const inView = ((stars.length - fillers.length) * (w * h)) / (W * H); // message stars on one screen
+    const target = Math.max(15, Math.min(220, Math.round((w * h) / 8500 - inView)));
     if (fillers.length < target) {
       for (let i = fillers.length; i < target; i++) stars.push(makeStar('filler'));
     } else if (fillers.length > target) {
       const drop = new Set(fillers.slice(target));
       stars = stars.filter((s) => !drop.has(s));
     }
-    buildBg();
-    if (!running) draw(last);
   }
 
   function spawnMeteor() {
@@ -271,22 +353,25 @@ export function createSky(
   // Writes the draw position of constellation stars into s.x/s.y, so hit() and the ring work unchanged.
   // Sizes come from w and h each time, so a resize just works.
   function place() {
-    const size = GROUP_SIZE * Math.min(w, h);
+    const size = groupSide(w, h);
+    const zoom = Math.max(size, ZOOM_SIZE * Math.min(w, h));
     const half = size / 2;
     cam = null;
     for (const g of groups) {
-      if (g.x < half || g.x > w - half) g.vx = g.x < half ? Math.abs(g.vx) : -Math.abs(g.vx);
-      if (g.y < half || g.y > h - half) g.vy = g.y < half ? Math.abs(g.vy) : -Math.abs(g.vy);
-      g.x = Math.min(w - half, Math.max(half, g.x));
-      g.y = Math.min(h - half, Math.max(half, g.y));
+      if (g.x < half || g.x > W - half) g.vx = g.x < half ? Math.abs(g.vx) : -Math.abs(g.vx);
+      if (g.y < half || g.y > H - half) g.vy = g.y < half ? Math.abs(g.vy) : -Math.abs(g.vy);
+      g.x = Math.min(W - half, Math.max(half, g.x));
+      g.y = Math.min(H - half, Math.max(half, g.y));
       const e = focus?.g === g ? ease(focus.p) : 0;
-      const cx = g.x + (w / 2 - g.x) * e;
-      const cy = g.y + (h / 2 + FOCUS_DY * h - g.y) * e;
-      const side = size * (1 + (ZOOM_SIZE / GROUP_SIZE - 1) * e);
-      if (focus?.g === g) cam = { g, fx: g.x, fy: g.y, x: cx, y: cy, k: side / size, dim: 1 - 0.75 * e };
+      const ox = viewX(g.x);
+      const oy = viewY(g.y);
+      g.vcx = ox + (w / 2 - ox) * e;
+      g.vcy = oy + (h / 2 + FOCUS_DY * h - oy) * e;
+      const side = size + (zoom - size) * e;
+      if (focus?.g === g) cam = { g, fx: ox, fy: oy, x: g.vcx, y: g.vcy, k: side / size, dim: 1 - 0.75 * e };
       for (const m of g.members) {
-        m.s.x = cx + (m.x - 0.5) * side;
-        m.s.y = cy + (m.y - 0.5) * side;
+        m.s.x = g.vcx + (m.x - 0.5) * side;
+        m.s.y = g.vcy + (m.y - 0.5) * side;
       }
     }
   }
@@ -296,7 +381,8 @@ export function createSky(
     for (const s of stars) {
       if (s.group) continue; // placed with its constellation
       drift(s, s.z, (s.kind === 'message' ? maxSpeed * 0.5 : maxSpeed) * s.z, dt);
-      wrap(s);
+      if (s.kind === 'filler') wrap(s, w, h);
+      else wrap(s, W, H);
     }
     const fade = (dt * 1000) / CHAIN_FADE_MS;
     for (const g of groups) {
@@ -311,7 +397,7 @@ export function createSky(
     for (const n of nebulae) {
       n.x += n.vx * dt;
       n.y += n.vy * dt;
-      wrap(n);
+      wrap(n, w, h);
     }
     bgAge += dt;
     if (bgAge > BG_REBUILD) buildBg();
@@ -341,22 +427,27 @@ export function createSky(
     // Links: O(n²), fine for ~150 stars. Constellation stars link only within their constellation.
     // The pointer is hidden while zoomed.
     const linked = pointer && !focus ? [...stars, pointer] : stars;
+    // The pointer is already in screen space: sx/sy would map it through the pan as a world star.
+    const xs = linked.map((s) => (s === pointer ? s.x : sx(s)));
+    const ys = linked.map((s) => (s === pointer ? s.y : sy(s)));
     for (let i = 0; i < linked.length; i++) {
       const a = linked[i];
       if (a.group) continue;
-      const ax = sx(a);
-      const ay = sy(a);
+      const ax = xs[i];
+      const ay = ys[i];
       for (let j = i + 1; j < linked.length; j++) {
         const b = linked[j];
         if (b.group) continue;
         const both = a.kind === 'message' && b.kind === 'message';
-        const th = both ? MSG_LINK : FILLER_LINK;
-        const bx = sx(b);
+        const th = (both ? MSG_LINK : FILLER_LINK) * scale;
+        const bx = xs[j];
         const dx = ax - bx;
         if (dx > th || dx < -th) continue;
-        const by = sy(b);
+        const by = ys[j];
         const dy = ay - by;
         if (dy > th || dy < -th) continue;
+        // Both ends past the same screen edge: the segment cannot show.
+        if ((ax < 0 && bx < 0) || (ax > w && bx > w) || (ay < 0 && by < 0) || (ay > h && by > h)) continue;
         const d = Math.hypot(dx, dy);
         if (d >= th) continue;
         const alpha = (both ? 1 - d / th : (1 - d / th) * 0.35) * 0.6 * dim;
@@ -381,14 +472,15 @@ export function createSky(
 
     const maxLen = CHAIN_MAX * Math.min(w, h);
     ctx.lineWidth = 0.8;
-    for (let i = 1; i < chain.length; i++) {
+    for (let i = Math.max(1, chain.length - CHAIN_SHOW); i < chain.length; i++) {
+      const age = chain.length - 1 - i;
       const ax = sx(chain[i - 1]);
       const ay = sy(chain[i - 1]);
       const bx = sx(chain[i]);
       const by = sy(chain[i]);
       if (Math.hypot(ax - bx, ay - by) > maxLen) continue;
       const fade = i === chain.length - 1 ? Math.min(1, Math.max(0, (t - chainT0) / CHAIN_FADE_MS)) : 1;
-      ctx.strokeStyle = `rgba(${GOLD}, ${0.25 * fade * dim})`;
+      ctx.strokeStyle = `rgba(${GOLD}, ${0.25 * fade * dim * (1 - age / CHAIN_SHOW)})`;
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.lineTo(bx, by);
@@ -410,28 +502,30 @@ export function createSky(
 
     for (const s of stars) {
       const d = cam && s.group !== cam.g ? dim : 1;
+      const x = sx(s);
+      const y = sy(s);
+      const pulse = 1 + 0.15 * Math.sin(time * 1.4 + s.phase);
+      // Fillers are already tiny: never shrink them much. Message stars: the radius of their glow.
+      const r = s.kind === 'filler' ? s.r * Math.max(0.8, scale) : s.r * 6 * scale * pulse;
+      if (x < -r || x > w + r || y < -r || y > h + r) continue; // off screen
       if (s.kind === 'filler') {
         const alpha = (0.55 + 0.45 * Math.sin(time * 1.7 + s.phase)) * (0.4 + 0.6 * s.z) * d;
         ctx.fillStyle = `rgba(${s.tint}, ${alpha})`;
         ctx.beginPath();
-        ctx.arc(sx(s), sy(s), s.r, 0, Math.PI * 2);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
       } else {
         const color = colorOf(s);
-        const pulse = 1 + 0.15 * Math.sin(time * 1.4 + s.phase);
-        const glowR = s.r * 6 * pulse;
-        const x = sx(s);
-        const y = sy(s);
-        const g = ctx.createRadialGradient(x, y, 0, x, y, glowR);
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
         g.addColorStop(0, `rgba(${color}, ${0.55 * d})`);
         g.addColorStop(1, `rgba(${color}, 0)`);
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(x, y, glowR, 0, Math.PI * 2);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = `rgba(${color}, ${d})`;
         ctx.beginPath();
-        ctx.arc(x, y, s.r * pulse, 0, Math.PI * 2);
+        ctx.arc(x, y, s.r * scale * pulse, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -490,7 +584,8 @@ export function createSky(
       let best: SkyStar | undefined;
       let bestD = HIT_RADIUS;
       for (const s of list) {
-        const d = Math.hypot(s.x - x, s.y - y);
+        // Constellation stars hold their view position, free ones live in the world.
+        const d = s.group ? Math.hypot(s.x - x, s.y - y) : Math.hypot(viewX(s.x) - x, viewY(s.y) - y);
         if (d <= bestD) {
           best = s;
           bestD = d;
@@ -530,9 +625,7 @@ export function createSky(
     };
   }
 
-  const onDown = (e: PointerEvent) => {
-    if (!running || clickTimer) return;
-    setPointer(e);
+  function tap(e: PointerEvent) {
     const s = hit(e.clientX, e.clientY);
     if (!s) return void (focus?.target && sky.unfocus()); // empty sky leaves the zoom
     if ('c' in s) {
@@ -543,20 +636,51 @@ export function createSky(
     if (!s.id) return;
     const id = s.id;
     if (reduced) return onStarClick(id);
-    ring = { x: s.x, y: s.y, t0: performance.now(), color: colorOf(s) };
+    ring = { x: sx(s), y: sy(s), t0: performance.now(), color: colorOf(s) };
     clickTimer = setTimeout(() => {
       clickTimer = undefined;
       onStarClick(id);
     }, CLICK_DELAY);
+  }
+
+  // A press acts on release, as a tap, unless it became a drag.
+  const onDown = (e: PointerEvent) => {
+    if (!running) return;
+    press = { x: e.clientX, y: e.clientY, id: e.pointerId, moved: false };
+    canvas.setPointerCapture(e.pointerId); // a drag off the canvas still ends cleanly
+    if (e.pointerType === 'mouse') setPointer(e);
   };
   const onMove = (e: PointerEvent) => {
     if (!running) return;
+    if (press?.id === e.pointerId) {
+      const dx = e.clientX - press.x;
+      const dy = e.clientY - press.y;
+      if (Math.hypot(dx, dy) > TAP_SLOP) press.moved = true;
+      // A drag pans a world larger than the screen (not while zoomed). Otherwise it drives the pointer star.
+      if (press.moved && pannable) {
+        pointer = null;
+        if (!focus) {
+          panX = mod(panX - dx, W);
+          panY = mod(panY - dy, H);
+        }
+        press.x = e.clientX;
+        press.y = e.clientY;
+        return;
+      }
+    }
     setPointer(e);
     if (e.pointerType === 'mouse') canvas.style.cursor = hit(e.clientX, e.clientY) ? 'pointer' : 'default';
   };
-  const onLeave = () => (pointer = null);
+  const onLeave = () => {
+    pointer = null;
+    press = null;
+  };
   const onUp = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse') pointer = null;
+    if (!press || press.id !== e.pointerId) return;
+    const tapped = !press.moved;
+    press = null;
+    if (tapped && running && !clickTimer) tap(e);
   };
 
   canvas.addEventListener('pointerdown', onDown);
@@ -585,16 +709,18 @@ export function createSky(
       for (const s of byId.values()) s.group = undefined;
       // Reuse groups by ID, so a refresh does not make them jump.
       const prev = new Map(groups.map((g) => [g.c.id, g]));
-      const half = (GROUP_SIZE * Math.min(w, h)) / 2;
+      const half = groupSide(w, h) / 2;
       groups = constellations.map((c) => {
         const angle = rand(0, Math.PI * 2);
         const speed = 6 * speedScale;
         const g: Group = prev.get(c.id) ?? {
           c,
-          x: rand(half, w - half),
-          y: rand(half, h - half),
+          x: rand(half, W - half),
+          y: rand(half, H - half),
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
+          vcx: 0, // set by place()
+          vcy: 0,
           members: [],
           links: [],
         };
@@ -617,6 +743,8 @@ export function createSky(
       } else if (focus?.target) onFocus?.(focus.g.c); // its name may have changed
       // Constellation stars stay out of the gold reading path.
       chain = stars.filter((s) => s.kind === 'message' && s.opened && !s.group);
+      fitWorld();
+      fitFillers();
       place();
       if (!running) draw(last);
     },
