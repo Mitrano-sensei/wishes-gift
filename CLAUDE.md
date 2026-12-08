@@ -17,6 +17,10 @@ npm run build && npm run preview
 
 Firebase config comes from `.env` (`VITE_FIREBASE_*`, see `.env.example`). CI (`.github/workflows/deploy.yml`) runs check, test, test:rules, build on push to `master`, sets `VITE_BASE=/<repo>/`, and copies `index.html` to `404.html` because Pages has no rewrites (the app reads the slug from the path, `slugFromUrl` in `src/lib/stars.ts`).
 
+## Plans
+
+Feature plans live in `docs/plans/` (`<feature>_plan.md`). Each one is written for an agent to execute step by step. Read the relevant plan before working on that feature.
+
 ## Architecture
 
 - `src/App.svelte`: public sky view. Loads `skies/{slug}` and its stars, renders via `src/lib/sky.ts` (canvas), opens `components/StarModal.svelte`. Opened stars are remembered in `localStorage`.
@@ -30,3 +34,7 @@ Firebase config comes from `.env` (`VITE_FIREBASE_*`, see `.env.example`). CI (`
 ## Security model
 
 `firestore.rules` is the real protection (the Firebase web config is public). The author is a hardcoded UID in `isAuthor()`; it must match `AUTHOR` in `firestore.rules.test.ts`. Friends may create stars signed with their own username in their own sky, and edit/delete only their own stars; sound/chunk rules depend on write order (chunks before sound doc). Any rules change needs a matching case in `firestore.rules.test.ts`, and deploy via `npx firebase deploy --only firestore:rules --project flavie-wishes`.
+
+## Workflow
+
+Make every change on a feature branch, never directly on `master`. Merge into `master` only after the user has approved the changes and explicitly confirmed the ship.
