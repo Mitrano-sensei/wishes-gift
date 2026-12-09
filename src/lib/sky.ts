@@ -189,18 +189,19 @@ export function createSky(
   // Draw position. Constellation stars hold theirs in x/y (place()); free message stars map from the world;
   // fillers live in a screen-sized torus that pans less when far, and shift with the pointer, more when far.
   // The camera applies to all but the focused constellation: the rest spreads away, wrapped in its own torus.
+  // Wrap before scaling (pick the copy the zoomed camera sees), else copies w apart stream back in from the far edge.
   // Other constellations stay one block (offset from their center), so they never wrap apart.
   const sx = (s: SkyStar) => {
     const x = (s.group ? s.x : s.kind === 'filler' ? mod(s.x - panX * s.z, w) : viewX(s.x)) + px * (1 - s.z) * PARALLAX;
     if (!cam || s.group === cam.g) return x;
     const o = s.group ? s.group.vcx : x;
-    return toView(cam.x + (o - cam.fx) * cam.k, 0, s.kind === 'filler' ? w : W, w, margin) + (x - o) * cam.k;
+    return cam.k * toView(o, cam.fx - cam.x / cam.k, s.kind === 'filler' ? w : W, w / cam.k, margin / cam.k) + (x - o) * cam.k;
   };
   const sy = (s: SkyStar) => {
     const y = (s.group ? s.y : s.kind === 'filler' ? mod(s.y - panY * s.z, h) : viewY(s.y)) + py * (1 - s.z) * PARALLAX;
     if (!cam || s.group === cam.g) return y;
     const o = s.group ? s.group.vcy : y;
-    return toView(cam.y + (o - cam.fy) * cam.k, 0, s.kind === 'filler' ? h : H, h, margin) + (y - o) * cam.k;
+    return cam.k * toView(o, cam.fy - cam.y / cam.k, s.kind === 'filler' ? h : H, h / cam.k, margin / cam.k) + (y - o) * cam.k;
   };
 
   function makeStar(kind: SkyStar['kind'], id?: string, opened = false): SkyStar {
