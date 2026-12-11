@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { forgetAudio } from '../lib/stars';
+  import { forgetUrl } from '../lib/stars';
   import type { Sound } from '../lib/types';
   import { checkAudio, createSound, removeSound } from './upload';
 
@@ -56,7 +56,7 @@
     error = '';
     try {
       await removeSound(sound.id);
-      forgetAudio(sound.id);
+      forgetUrl(`audio:${sound.id}`);
     } catch (err) {
       error = `Suppression impossible : ${(err as Error).message}`;
     }
@@ -76,9 +76,12 @@
           <td>{mb(sound.size)}</td>
           <td class="actions">
             {#if used > 0}<small>Utilisé {used} fois</small>{/if}
-            <button class="contrast outline" disabled={used > 0} onclick={() => remove(sound)}>
-              Supprimer
-            </button>
+            <!-- Only the author deletes sounds (firestore.rules): a friend sees the uses in one sky only. -->
+            {#if sky === null}
+              <button class="contrast outline" disabled={used > 0} onclick={() => remove(sound)}>
+                Supprimer
+              </button>
+            {/if}
           </td>
         </tr>
       {/each}

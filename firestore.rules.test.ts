@@ -5,7 +5,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, test } from 'vitest';
 
 const AUTHOR = 'T5NMsRr53Od9DJQAbsFRXwYuHtW2'; // must match isAuthor() in firestore.rules
@@ -42,6 +42,8 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('firestore.rules', () => {
       await setDoc(doc(db, 'skies/b/constellations/c'), { name: '', author: null });
       await setDoc(doc(db, 'sounds/b1'), { sky: 'b' });
       await setDoc(doc(db, 'sounds/b1/chunks/0'), { data: 1 });
+      await setDoc(doc(db, 'sounds/a1'), { sky: 'a' });
+      await setDoc(doc(db, 'sounds/a1/chunks/0'), { data: 1 });
       await setDoc(doc(db, 'sounds/orphan/chunks/0'), { data: 1 });
     });
   });
@@ -78,10 +80,27 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('firestore.rules', () => {
     await assertFails(deleteDoc(doc(db, 'skies/a/stars/byMarie')));
   });
 
-  test('a friend deletes orphan chunks, but not chunks of another sky’s sound', async () => {
+  test('a friend deletes orphan chunks, but not chunks of an existing sound', async () => {
     const db = as('marie');
     await assertSucceeds(deleteDoc(doc(db, 'sounds/orphan/chunks/0')));
+    await assertFails(deleteDoc(doc(db, 'sounds/a1/chunks/0')));
     await assertFails(deleteDoc(doc(db, 'sounds/b1/chunks/0')));
+  });
+
+  test('a friend adds and lists sounds of their own sky only, and never deletes one', async () => {
+    const db = as('marie');
+    const bySky = (sky: string) => getDocs(query(collection(db, 'sounds'), where('sky', '==', sky)));
+    await assertSucceeds(bySky('a'));
+    await assertFails(bySky('b'));
+    await assertSucceeds(setDoc(doc(db, 'sounds/new/chunks/0'), { data: 1 }));
+    await assertSucceeds(setDoc(doc(db, 'sounds/new'), { sky: 'a' }));
+    await assertFails(setDoc(doc(db, 'sounds/n2'), { sky: 'b' }));
+    // An extra chunk would break the sound's chunkCount check everywhere.
+    await assertFails(setDoc(doc(db, 'sounds/a1/chunks/12'), { data: 1 }));
+    await assertFails(deleteDoc(doc(db, 'sounds/a1')));
+    await assertFails(updateDoc(doc(db, 'sounds/a1'), { sky: 'b' }));
+    await assertSucceeds(deleteDoc(doc(as(AUTHOR), 'sounds/b1')));
+    await assertSucceeds(deleteDoc(doc(as(AUTHOR), 'sounds/b1/chunks/0')));
   });
 
   test('a friend creates a star and its image in one batch in their own sky', async () => {

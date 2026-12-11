@@ -3,7 +3,7 @@
   import { fade, scale } from 'svelte/transition';
   import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
   import { auth } from './auth';
-  import { forgetImage, getSky, listConstellations, listStars, skyUrl } from '../lib/stars';
+  import { forgetUrl, getSky, listConstellations, listStars, skyUrl } from '../lib/stars';
   import type { Constellation, Friend, Sky, Sound, Star } from '../lib/types';
   import { DEFAULT_CONSTELLATION_COLOR, HEX_RE, eligibleStars } from '../lib/constellations';
   import ConstellationForm from './ConstellationForm.svelte';
@@ -24,12 +24,10 @@
     updateSky,
   } from './upload';
   import { skyColors } from '../lib/sky';
+  import { ms } from '../lib/motion';
 
   let { onclose, onchange, slug }: { onclose: () => void; onchange: () => void; slug: string } =
     $props();
-
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const ms = (n: number) => (reduced ? 0 : n);
 
   let user: User | null | undefined = $state();
   /** Guessed from `friends/{uid}`; the rules stay the source of truth. */
@@ -79,8 +77,8 @@
       .replace(/[̀-ͯ]/g, '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 40);
+      .slice(0, 40)
+      .replace(/^-+|-+$/g, '');
 
   async function refresh() {
     error = '';
@@ -189,7 +187,7 @@
   }
 
   async function saved() {
-    if (editing && editing !== 'new') forgetImage(editing.id);
+    if (editing && editing !== 'new') forgetUrl(`image:${editing.id}`);
     editing = undefined;
     await changed();
   }

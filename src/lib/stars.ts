@@ -45,47 +45,49 @@ export async function getSound(id: string): Promise<Sound> {
   return { id: snap.id, ...(snap.data() as SoundDoc) };
 }
 
-const audioCache = new Map<string, string>();
+// Object URLs keyed `audio:<soundId>` or `image:<starId>`.
+const urls = new Map<string, string>();
+
+async function cachedUrl(key: string, load: () => Promise<Blob>): Promise<string> {
+  const cached = urls.get(key);
+  if (cached) return cached;
+  const url = URL.createObjectURL(await load());
+  urls.set(key, url);
+  return url;
+}
+
+export function forgetUrl(key: string): void {
+  const url = urls.get(key);
+  if (url) URL.revokeObjectURL(url);
+  urls.delete(key);
+}
+
+// The rules never check `mime`, and a blob: URL opened in a tab runs with the site's origin:
+// a forged 'image/svg+xml' or 'text/html' would run its scripts. So the type comes from a fixed list.
+export const safeImageMime = (m: string) => (['image/webp', 'image/jpeg', 'image/gif'].includes(m) ? m : 'image/jpeg');
+export const safeAudioMime = (m: string) => (/^audio\/[\w.+-]+$/.test(m) ? m : 'audio/mpeg');
 
 /** Fetch all chunks of a sound, join them into a Blob and return an object URL cached per sound. */
-export async function loadAudio(sound: Sound): Promise<string> {
-  const cached = audioCache.get(sound.id);
-  if (cached) return cached;
-  const snap = await getDocs(collection(db, 'sounds', sound.id, 'chunks'));
-  if (snap.size !== sound.chunkCount) throw new Error('chunks manquants');
-  const bytes = joinChunks(
-    snap.docs.map((d) => ({ id: d.id, data: (d.data().data as Bytes).toUint8Array() })),
-  );
-  const url = URL.createObjectURL(new Blob([bytes], { type: sound.mime }));
-  audioCache.set(sound.id, url);
-  return url;
+export function loadAudio(sound: Sound): Promise<string> {
+  return cachedUrl(`audio:${sound.id}`, async () => {
+    const snap = await getDocs(collection(db, 'sounds', sound.id, 'chunks'));
+    if (snap.size !== sound.chunkCount) throw new Error('chunks manquants');
+    const bytes = joinChunks(
+      snap.docs.map((d) => ({ id: d.id, data: (d.data().data as Bytes).toUint8Array() })),
+    );
+    return new Blob([bytes], { type: safeAudioMime(sound.mime) });
+  });
 }
-
-export function forgetAudio(id: string): void {
-  const url = audioCache.get(id);
-  if (url) URL.revokeObjectURL(url);
-  audioCache.delete(id);
-}
-
-const imageCache = new Map<string, string>();
 
 /** Fetch a star's image doc and return an object URL cached per star. */
-export async function loadImage(slug: string, star: Star): Promise<string> {
-  const cached = imageCache.get(star.id);
-  if (cached) return cached;
-  if (!star.image) throw new Error('pas d’image');
-  const snap = await getDoc(doc(db, 'skies', slug, 'stars', star.id, 'image', '0'));
-  if (!snap.exists()) throw new Error('image introuvable');
-  const bytes = (snap.data().data as Bytes).toUint8Array();
-  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: star.image.mime }));
-  imageCache.set(star.id, url);
-  return url;
-}
-
-export function forgetImage(starId: string): void {
-  const url = imageCache.get(starId);
-  if (url) URL.revokeObjectURL(url);
-  imageCache.delete(starId);
+export function loadImage(slug: string, star: Star): Promise<string> {
+  return cachedUrl(`image:${star.id}`, async () => {
+    if (!star.image) throw new Error('pas d’image');
+    const snap = await getDoc(doc(db, 'skies', slug, 'stars', star.id, 'image', '0'));
+    if (!snap.exists()) throw new Error('image introuvable');
+    const bytes = (snap.data().data as Bytes).toUint8Array();
+    return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: safeImageMime(star.image.mime) });
+  });
 }
 
 const OPENED_KEY = 'ciel-opened';

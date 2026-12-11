@@ -5,6 +5,7 @@
   import StarModal from './components/StarModal.svelte';
   import { resolveConstellations, type ResolvedConstellation } from './lib/constellations';
   import { createSky, type SkyCanvas } from './lib/sky';
+  import { ms } from './lib/motion';
   import {
     getOpened,
     getSky,
@@ -48,9 +49,6 @@
       window.removeEventListener('pointerdown', done);
     };
   });
-
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const ms = (n: number) => (reduced ? 0 : n);
 
   const AMBIENT = 0.25;
   const DUCKED = 0.05;
