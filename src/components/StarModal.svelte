@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fade, scale } from 'svelte/transition';
+  import { ms } from '../lib/motion';
   import { sanitize } from '../lib/richtext';
   import { getSound, loadAudio, loadImage } from '../lib/stars';
   import type { Star } from '../lib/types';
@@ -13,9 +14,6 @@
   let paused = $state(true);
   let currentTime = $state(0);
   let duration = $state(0);
-
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const ms = (n: number) => (reduced ? 0 : n);
 
   function readVolume() {
     try {

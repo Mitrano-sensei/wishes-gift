@@ -63,18 +63,17 @@ service cloud.firestore {
       allow list: if isAuthor() || (isFriend() && resource.data.sky == friendSky());
       allow create: if isAuthor() || (isFriend() && request.resource.data.sky == friendSky());
       allow update: if isAuthor();
-      allow delete: if isAuthor() || (isFriend() && resource.data.sky == friendSky());
+      // Only the author deletes: a sound can be used in several skies, and a friend sees the uses in one sky only.
+      allow delete: if isAuthor();
       match /chunks/{i} {
         allow read: if true;
         allow write: if isAuthor();
         // Chunks are written before their sound doc, so a friend may create chunks only for a sound that does not exist yet.
         allow create: if isFriend()
           && !exists(/databases/$(db)/documents/sounds/$(id));
-        // get() reads the state before the batch, so the sound doc still exists during removeSound.
         // Without a sound doc the chunks are leftovers of a failed upload, which createSound cleans up.
         allow delete: if isFriend()
-          && (!exists(/databases/$(db)/documents/sounds/$(id))
-            || get(/databases/$(db)/documents/sounds/$(id)).data.sky == friendSky());
+          && !exists(/databases/$(db)/documents/sounds/$(id));
       }
     }
   }
